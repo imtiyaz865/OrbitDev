@@ -1225,19 +1225,21 @@ img.recent-event-image.is-loading, img.library-event-image.is-loading { backgrou
 }
 
 .admin-login-aside {
-  background: #17191f;
+  background: #0B1430;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .admin-login-aside .wordmark,
 .admin-login-aside .wordmark-symbol,
 .admin-login-aside .wordmark-symbol i {
-  color: #fff;
-  border-color: #fff;
+  color: #F7FAFF;
+  border-color: #F7FAFF;
 }
 
 .admin-login-aside h1 {
   font-family: var(--font-display);
-  font-weight: 700;
+  font-weight: 400;
+  color: #F7FAFF;
 }
 
 .admin-login-aside h1 em {
@@ -1245,7 +1247,7 @@ img.recent-event-image.is-loading, img.library-event-image.is-loading { backgrou
 }
 
 .admin-login-foot {
-  color: #a8adb8;
+  color: #B8C9DF;
 }
 
 .admin-login-form h2 {
@@ -1315,9 +1317,8 @@ img.recent-event-image.is-loading, img.library-event-image.is-loading { backgrou
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: var(--surface);
   box-shadow: var(--shadow-soft);
-  backdrop-filter: blur(12px);
 }
 
 .editor-action-bar > div {
@@ -1775,7 +1776,7 @@ img.recent-event-image.is-loading, img.library-event-image.is-loading { backgrou
   box-shadow: var(--shadow-lift);
 }
 
-.event-confirm-dialog::backdrop { background: rgb(16 17 20 / 55%); backdrop-filter: blur(3px); }
+.event-confirm-dialog::backdrop { background: rgba(6, 12, 6, 0.72); }
 .event-confirm-dialog[open] { animation: dialog-arrive .18s ease both; }
 .event-confirm-dialog h2 { margin: 15px 0 9px; font: 700 22px/1.15 var(--font-display); letter-spacing: -.045em; }
 .event-confirm-dialog p { color: var(--muted); font-size: 12px; line-height: 1.6; }

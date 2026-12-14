@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { validExternalUrl } from '../data/communityLinks.js'
 import {
@@ -8,6 +8,7 @@ import {
   formatCollaborationDate,
   sortCollaborations,
 } from '../data/collaborations.js'
+import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 const reportedMissing = new Set()
 
@@ -98,11 +99,48 @@ export function CollaborationCard({ item, featured = false }) {
 }
 
 export function CollaborationsSection({ items = collaborations }) {
+  const sectionRef = useRef(null)
   const sorted = sortCollaborations(items)
+
+  useGSAP(() => {
+    if (sorted.length === 0) return undefined
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+
+      gsap.from('.o-section-head > *', {
+        y: 24,
+        autoAlpha: 0,
+        duration: 0.7,
+        stagger: 0.1,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: {
+          trigger: '.o-section-head',
+          start: 'top 88%',
+          once: true,
+        },
+      })
+
+      ScrollTrigger.batch('.o-collab-grid > li', {
+        start: 'top 88%',
+        once: true,
+        onEnter: (batch) => {
+          gsap.from(batch, {
+            y: 22,
+            opacity: 0,
+            duration: 0.58,
+            stagger: 0.08,
+            ease: 'power3.out',
+            clearProps: 'transform,opacity',
+          })
+        },
+      })
+    })
+  }, { dependencies: [sorted.length], scope: sectionRef })
+
   if (sorted.length === 0) return null
 
   return (
-    <section className="tone-dark o-section o-collabs" id="collaborations" aria-labelledby="collaborations-title">
+    <section ref={sectionRef} className="tone-dark o-section o-collabs" id="collaborations" aria-labelledby="collaborations-title">
       <div className="o-wrap">
         <header className="o-section-head">
           <div>

@@ -1,11 +1,29 @@
+import { useRef } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useSeo } from '../seo/useSeo.js'
+import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 export function NotFoundPage() {
+  const sectionRef = useRef(null)
   useSeo({ title: 'Page not found · The Orbit', robots: 'noindex, follow' })
+
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+      gsap.from('.o-wrap > *', {
+        y: 18,
+        autoAlpha: 0,
+        duration: 0.56,
+        stagger: 0.08,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity,visibility',
+      })
+    })
+  }, { scope: sectionRef })
+
   return (
-    <section className="tone-dark o-page-hero o-detail-state" aria-labelledby="not-found-title">
+    <section ref={sectionRef} className="tone-dark o-page-hero o-detail-state" aria-labelledby="not-found-title">
       <div className="o-wrap">
         <p className="o-label">Error 404</p>
         <h1 id="not-found-title" className="o-h1">This page is out of orbit.</h1>

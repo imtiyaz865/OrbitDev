@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { addDays, format, isSaturday, isValid, parseISO } from 'date-fns'
@@ -6,6 +6,7 @@ import { WeekendEvents } from '../components/WeekendEvents.jsx'
 import { useWeekendEvents } from '../hooks/useWeekendEvents.js'
 import { useSeo } from '../seo/useSeo.js'
 import { formatWeekendRange, getNextWeekend, localDateString, shiftWeekend } from '../utils/weekends.js'
+import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 const UPCOMING_TABS = 5
 
@@ -21,6 +22,7 @@ function weekendHref(weekend) {
 }
 
 export function EventsPage() {
+  const pageRef = useRef(null)
   const [searchParams] = useSearchParams()
   const current = getNextWeekend()
   const currentKey = localDateString(current.start)
@@ -45,8 +47,44 @@ export function EventsPage() {
     path: isCurrent ? '/events' : weekendHref(weekend),
   })
 
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+
+      const tl = gsap.timeline({ defaults: { ease: 'power3.out' } })
+      tl.from('.o-page-hero .o-label', { y: 14, autoAlpha: 0, duration: 0.48, clearProps: 'transform,opacity,visibility' })
+        .from('.o-page-hero .o-h1', { y: 24, autoAlpha: 0, duration: 0.62, clearProps: 'transform,opacity,visibility' }, '-=0.28')
+        .from('.o-page-hero .o-lead', { y: 18, autoAlpha: 0, duration: 0.55, clearProps: 'transform,opacity,visibility' }, '-=0.36')
+        .from('.o-weekend-tabs > li', { y: 14, autoAlpha: 0, duration: 0.44, stagger: 0.05, clearProps: 'transform,opacity,visibility' }, '-=0.3')
+        .from('.o-weekend-step > *', { scale: 0.9, autoAlpha: 0, duration: 0.4, stagger: 0.06, clearProps: 'transform,opacity,visibility' }, '-=0.3')
+    })
+  }, { scope: pageRef })
+
+  useGSAP(() => {
+    if (loading) return undefined
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+      ScrollTrigger.refresh()
+      gsap.from('.o-listing-head > *', {
+        y: 16,
+        autoAlpha: 0,
+        duration: 0.5,
+        stagger: 0.08,
+        clearProps: 'transform,opacity,visibility',
+      })
+      if (error || events.length === 0) {
+        gsap.from('.o-state', {
+          y: 22,
+          autoAlpha: 0,
+          duration: 0.55,
+          clearProps: 'transform,opacity,visibility',
+        })
+      }
+    })
+  }, { dependencies: [loading, error, events.length, range], revertOnUpdate: true, scope: pageRef })
+
   return (
-    <>
+    <div ref={pageRef}>
       <section className="tone-dark o-page-hero" aria-labelledby="events-title">
         <div className="o-wrap">
           <p className="o-label">Weekend guide</p>
@@ -125,6 +163,6 @@ export function EventsPage() {
           )}
         </div>
       </section>
-    </>
+    </div>
   )
 }

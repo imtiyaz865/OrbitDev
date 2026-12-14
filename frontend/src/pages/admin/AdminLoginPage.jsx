@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { getSupabaseClient } from "../../services/supabase.js";
 import "../../styles/admin.css";
 import { useSeo } from '../../seo/useSeo.js';
+import { gsap, runWithMotion, useGSAP } from '../../utils/gsap.js';
 
 export function AdminLoginPage() {
   useSeo({ title: 'Admin sign in · The Orbit', robots: 'noindex, nofollow' })
+  const pageRef = useRef(null);
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -76,8 +78,28 @@ export function AdminLoginPage() {
     }
   }
 
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return;
+      gsap.from('.admin-login-aside > *', {
+        y: 18,
+        autoAlpha: 0,
+        duration: 0.56,
+        stagger: 0.08,
+        clearProps: 'transform,opacity,visibility',
+      });
+      gsap.from('.admin-back, .admin-login-form > *', {
+        y: 16,
+        autoAlpha: 0,
+        duration: 0.52,
+        stagger: 0.05,
+        clearProps: 'transform,opacity,visibility',
+      });
+    });
+  }, { scope: pageRef });
+
   return (
-    <main className="admin-login-page">
+    <main ref={pageRef} className="admin-login-page">
       <div className="admin-login-aside">
         <Link to="/" className="wordmark">
           <span className="admin-mark" aria-hidden="true"><img className="admin-mark-light" src="/brand/orbit-mark-light.png" alt="" /><img className="admin-mark-dark" src="/brand/orbit-mark-dark.png" alt="" /></span>

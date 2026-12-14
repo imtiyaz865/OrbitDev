@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { SiteHeader } from './SiteHeader.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
-import { OrbitCursor } from './OrbitCursor.jsx'
+import { ScrollTrigger } from '../utils/gsap.js'
 import '../styles/site.css'
 
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -27,7 +27,7 @@ function useScrollOnNavigate() {
   }, [pathname, hash])
 }
 
-/** Public pages hide the visual scrollbar; scrolling itself is untouched. */
+/** Mark the shared document so public anchor behavior can honor reduced motion. */
 function usePublicDocumentClass() {
   useEffect(() => {
     const root = document.documentElement
@@ -39,10 +39,16 @@ function usePublicDocumentClass() {
 export function PublicLayout() {
   useScrollOnNavigate()
   usePublicDocumentClass()
+  const { pathname } = useLocation()
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => ScrollTrigger.refresh())
+    return () => cancelAnimationFrame(id)
+  }, [pathname])
+
   return (
     <div className="site" id="top">
       <a className="o-skip" href="#main">Skip to content</a>
-      <OrbitCursor />
       <SiteHeader />
       <main id="main" tabIndex={-1}>
         <Outlet />

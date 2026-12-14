@@ -1,7 +1,9 @@
+import { useRef } from 'react'
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { communityLinks, validExternalUrl } from '../data/communityLinks.js'
 import { useSeo } from '../seo/useSeo.js'
+import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 const channelDescriptions = {
   WhatsApp: 'Weekly event picks and community updates, sent where you already read your messages.',
@@ -53,13 +55,70 @@ function Channel({ channel }) {
 }
 
 export function CommunityPage() {
+  const pageRef = useRef(null)
   useSeo({
     title: 'Hyderabad tech community · The Orbit',
     description: 'Connect with Hyderabad’s tech community. Find developer meetups, startup events, design sessions and hackathons, and follow The Orbit for weekly updates.',
     path: '/community',
   })
+
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+
+      const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
+      heroTl
+        .from('.o-page-hero .o-label', { y: 14, autoAlpha: 0, duration: 0.48, clearProps: 'transform,opacity,visibility' })
+        .from('.o-page-hero .o-h1', { y: 24, autoAlpha: 0, duration: 0.64, clearProps: 'transform,opacity,visibility' }, '-=0.28')
+        .from('.o-page-hero .o-lead', { y: 18, autoAlpha: 0, duration: 0.56, clearProps: 'transform,opacity,visibility' }, '-=0.36')
+
+      gsap.from('.o-split-aside > *', {
+        y: 20,
+        autoAlpha: 0,
+        duration: 0.6,
+        stagger: 0.08,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: { trigger: '.o-split', start: 'top 86%', once: true },
+      })
+      gsap.from('.o-row', {
+        y: 22,
+        autoAlpha: 0,
+        duration: 0.58,
+        stagger: 0.1,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: { trigger: '.o-rows', start: 'top 86%', once: true },
+      })
+
+      gsap.from('#channels .o-section-head > *', {
+        y: 20,
+        autoAlpha: 0,
+        duration: 0.6,
+        stagger: 0.1,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: { trigger: '#channels', start: 'top 86%', once: true },
+      })
+      gsap.from('.o-channel', {
+        x: -16,
+        autoAlpha: 0,
+        duration: 0.55,
+        stagger: 0.09,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: { trigger: '.o-channels', start: 'top 86%', once: true },
+      })
+
+      gsap.from('.o-band-grid > *', {
+        y: 24,
+        autoAlpha: 0,
+        duration: 0.64,
+        stagger: 0.12,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: { trigger: '.o-band', start: 'top 86%', once: true },
+      })
+    })
+  }, { scope: pageRef })
+
   return (
-    <>
+    <div ref={pageRef}>
       <section className="tone-dark o-page-hero" aria-labelledby="community-title">
         <div className="o-wrap">
           <p className="o-label">Community</p>
@@ -128,6 +187,6 @@ export function CommunityPage() {
           </div>
         </div>
       </section>
-    </>
+    </div>
   )
 }

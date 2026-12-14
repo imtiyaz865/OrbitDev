@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, ExternalLink } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../services/api.js'
@@ -14,6 +14,7 @@ import { registrationStatusInfo } from '../utils/registrationStatus.js'
 import { EventArtwork } from '../components/OrbitRings.jsx'
 import { EventImage } from '../components/EventImage.jsx'
 import { SITE_NAME, absoluteUrl, truncate, useSeo } from '../seo/useSeo.js'
+import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 
 function safeExternalUrl(value) {
@@ -333,6 +334,7 @@ function useEventSeo(event, slug, loading) {
 
 export function EventDetailPage() {
   const { slug } = useParams()
+  const pageRef = useRef(null)
   const [event, setEvent] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -359,20 +361,93 @@ export function EventDetailPage() {
 
   useEventSeo(event, slug, loading)
 
+  useGSAP(() => {
+    if (loading) return undefined
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+
+      ScrollTrigger.refresh()
+
+      if (error || !event) {
+        gsap.from('.o-detail-state .o-wrap > *', {
+          y: 18,
+          autoAlpha: 0,
+          duration: 0.55,
+          stagger: 0.08,
+          clearProps: 'transform,opacity,visibility',
+        })
+        return
+      }
+
+      const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
+      heroTl
+        .from('.o-back', { x: -12, autoAlpha: 0, duration: 0.42, clearProps: 'transform,opacity,visibility' })
+        .from('.o-detail-heading > *', { y: 18, autoAlpha: 0, duration: 0.56, stagger: 0.07, clearProps: 'transform,opacity,visibility' }, '-=0.2')
+        .from('.o-detail-banner', { scale: 0.97, autoAlpha: 0, duration: 0.7, clearProps: 'transform,opacity,visibility' }, '-=0.45')
+
+      gsap.from('.o-detail-aside > *', {
+        y: 24,
+        autoAlpha: 0,
+        duration: 0.6,
+        stagger: 0.1,
+        clearProps: 'transform,opacity,visibility',
+        scrollTrigger: { trigger: '.o-detail-aside', start: 'top 88%', once: true },
+      })
+
+      gsap.utils.toArray('.o-detail-section').forEach((section) => {
+        gsap.from(section, {
+          y: 22,
+          autoAlpha: 0,
+          duration: 0.62,
+          clearProps: 'transform,opacity,visibility',
+          scrollTrigger: { trigger: section, start: 'top 88%', once: true },
+        })
+      })
+
+      ScrollTrigger.batch('.o-speaker, .o-agenda-item, .o-sponsors li', {
+        start: 'top 90%',
+        once: true,
+        onEnter: (batch) => {
+          gsap.from(batch, {
+            y: 18,
+            autoAlpha: 0,
+            duration: 0.52,
+            stagger: 0.06,
+            clearProps: 'transform,opacity,visibility',
+          })
+        },
+      })
+
+      gsap.from('.o-register-bar', {
+        yPercent: 100,
+        autoAlpha: 0,
+        duration: 0.48,
+        delay: 0.25,
+        clearProps: 'transform,opacity,visibility',
+      })
+    })
+  }, { dependencies: [loading, event?.id, error], revertOnUpdate: true, scope: pageRef })
+
   if (loading) {
-    return <DetailState kicker="Events" title="Loading event…" />
+    return (
+      <div ref={pageRef}>
+        <DetailState kicker="Events" title="Loading event…" />
+      </div>
+    )
   }
 
   if (error || !event) {
     return (
-      <DetailState kicker="Events" role="alert" title="This event isn’t available.">
-        <p className="o-lead">
-          {error === 'Event not found.' || !error
-            ? 'It may have been removed, renamed or never published.'
-            : 'We couldn’t load it just now. Check your connection and try again.'}
-        </p>
-        <Link to="/events" className="o-button o-button-light"><ArrowLeft size={15} aria-hidden="true" /> Back to all events</Link>
-      </DetailState>
+      <div ref={pageRef}>
+        <DetailState kicker="Events" role="alert" title="This event isn’t available.">
+          <p className="o-lead">
+            {error === 'Event not found.' || !error
+              ? 'It may have been removed, renamed or never published.'
+              : 'We couldn’t load it just now. Check your connection and try again.'}
+          </p>
+          <Link to="/events" className="o-button o-button-light"><ArrowLeft size={15} aria-hidden="true" /> Back to all events</Link>
+        </DetailState>
+      </div>
     )
   }
 
@@ -413,7 +488,7 @@ export function EventDetailPage() {
   const registerLabel = registration.action
 
   return (
-    <article className="o-detail">
+    <article ref={pageRef} className="o-detail">
       <header className="tone-dark o-detail-hero">
         <div className="o-wrap">
           <Link to="/events" className="o-back"><ArrowLeft size={14} aria-hidden="true" /> All events</Link>

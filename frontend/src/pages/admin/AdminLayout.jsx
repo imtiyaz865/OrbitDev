@@ -7,9 +7,11 @@ import { ToastContainer } from 'react-toastify'
 import 'react-toastify/dist/ReactToastify.css'
 import '../../styles/admin.css'
 import { useSeo } from '../../seo/useSeo.js'
+import { gsap, runWithMotion, useGSAP } from '../../utils/gsap.js'
 
 export function AdminLayout() {
   useSeo({ title: 'Admin · The Orbit', robots: 'noindex, nofollow' })
+  const appRef = useRef(null)
   const navigate = useNavigate()
   const location = useLocation()
   const { theme, toggleTheme } = useTheme()
@@ -48,6 +50,20 @@ export function AdminLayout() {
     mobileMenuRef.current?.focus()
   }
 
+  useGSAP(() => {
+    if (!session) return undefined
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+      gsap.from('.admin-content', {
+        y: 12,
+        autoAlpha: 0,
+        duration: 0.36,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity,visibility',
+      })
+    })
+  }, { dependencies: [location.pathname, Boolean(session)], revertOnUpdate: true, scope: appRef })
+
   if (session === undefined) return <div className="admin-loading">Opening workspace…</div>
   if (!session) return <NavigateToLogin navigate={navigate} />
 
@@ -57,7 +73,7 @@ export function AdminLayout() {
   }
 
   return (
-    <div className="admin-app">
+    <div ref={appRef} className="admin-app">
       {mobileOpen && <button className="admin-mobile-scrim" onClick={closeMobileNav} aria-label="Close navigation"><X size={18} /></button>}
       <aside id="admin-navigation" className={`admin-sidebar${mobileOpen ? ' admin-sidebar-open' : ''}`}>
         <NavLink to="/" className="admin-brand" aria-label="The Orbit public website"><span className="admin-mark" aria-hidden="true"><img className="admin-mark-light" src="/brand/orbit-mark-light.png" alt="" /><img className="admin-mark-dark" src="/brand/orbit-mark-dark.png" alt="" /></span><span>The Orbit</span><span className="admin-brand-tag">OPS</span></NavLink>

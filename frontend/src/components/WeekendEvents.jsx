@@ -1,6 +1,8 @@
+import { useRef } from 'react'
 import { format } from 'date-fns'
 import { localDateString } from '../utils/weekends.js'
 import { EventCard } from './EventCard.jsx'
+import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 function eventDate(event) {
   return event.start_date || event.start_at?.slice(0, 10) || ''
@@ -15,6 +17,7 @@ function EventGrid({ events }) {
 }
 
 export function WeekendEvents({ events, weekend }) {
+  const daysRef = useRef(null)
   const days = [
     { date: localDateString(weekend.start), label: 'Saturday', dateObject: weekend.start },
     { date: localDateString(weekend.end), label: 'Sunday', dateObject: weekend.end },
@@ -24,8 +27,41 @@ export function WeekendEvents({ events, weekend }) {
     || (a.start_time || '99:99').localeCompare(b.start_time || '99:99')
   ))
 
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+
+      ScrollTrigger.refresh()
+
+      gsap.utils.toArray('.o-day-head').forEach((head) => {
+        gsap.from(head, {
+          y: 16,
+          autoAlpha: 0,
+          duration: 0.52,
+          clearProps: 'transform,opacity,visibility',
+          scrollTrigger: { trigger: head, start: 'top 90%', once: true },
+        })
+      })
+
+      ScrollTrigger.batch('.o-card', {
+        start: 'top 90%',
+        once: true,
+        onEnter: (batch) => {
+          gsap.from(batch, {
+            y: 20,
+            opacity: 0,
+            duration: 0.54,
+            stagger: 0.05,
+            ease: 'power3.out',
+            clearProps: 'transform,opacity',
+          })
+        },
+      })
+    })
+  }, { dependencies: [events, weekend.start.getTime()], revertOnUpdate: true, scope: daysRef })
+
   return (
-    <div className="o-days">
+    <div ref={daysRef} className="o-days">
       {days.map((day) => {
         const dayEvents = sorted.filter((event) => eventDate(event) === day.date)
         const timed = dayEvents.filter((event) => event.start_time || event.start_at)

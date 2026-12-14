@@ -1,6 +1,6 @@
 # The Orbit Design System
 
-**Status:** Approved. Semantic tokens and shared public-shell foundations are implemented; page-specific redesign remains planned.
+**Status:** Approved. The semantic tokens, shared public shell, and public discovery, event-detail, and community surfaces now follow this system. Admin redesign remains out of scope for this pass.
 
 ## Product and visual direction
 
@@ -26,14 +26,14 @@ Use semantic tokens rather than one-off colors. The approved warm-dark palette i
 | `--color-surface` | `#191918` | Cards, menus, and panels |
 | `--color-surface-raised` | `#222220` | Secondary panels and restrained hover states |
 | `--color-text` | `#F2F0EA` | Primary text |
-| `--color-text-muted` | `#A09E96` | Secondary text |
+| `--color-text-secondary` | `#A09E96` | Secondary text |
 | `--color-border` | `#30302D` | Dividers, outlines, and controls |
 | `--color-accent` | `#C7A77B` | Restrained emphasis and selected details |
 | `--color-accent-soft` | `#29231C` | Quiet accent surface |
 
 Keep the base UI warm and neutral. Use the accent sparingly and preserve readable contrast. Status colors may be used where necessary to distinguish operational states, but should remain restrained, accessible, and secondary to the approved core palette.
 
-On a first visit, the intended appearance is warm dark. A saved user choice must continue to override that default; the existing theme toggle and persistence remain available. Confirm whether operating-system preference should continue to participate in initial theme selection before implementation.
+On a first visit, the intended appearance is warm dark. A saved user choice overrides that default; the public header exposes the shared theme toggle and persistence. Operating-system preference does not select the initial theme.
 
 ### Visual restrictions
 

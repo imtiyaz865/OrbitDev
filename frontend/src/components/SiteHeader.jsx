@@ -4,46 +4,110 @@ import { ArrowUpRight } from 'lucide-react'
 import { Logo } from './Logo.jsx'
 import { communityLinks, validExternalUrl } from '../data/communityLinks.js'
 import { isActivePath, primaryNavigation, updatesLink } from '../data/navigation.js'
+import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
-export function UpdatesCta({ className, onNavigate, label = 'Get updates' }) {
+const HEADER_LINKS = [
+  { to: '/', label: 'Home' },
+  { to: '/#about', label: 'About', hash: '#about' },
+  { to: '/events', label: 'Events' },
+  { to: '/community', label: 'Community' },
+  { to: '/#collaborations', label: 'Collaborations', hash: '#collaborations' },
+]
+
+function isHeaderLinkActive(pathname, hash, item) {
+  if (item.hash) return pathname === '/' && hash === item.hash
+  if (item.to === '/') return pathname === '/' && hash !== '#about' && hash !== '#collaborations'
+  return isActivePath(pathname, item.to)
+}
+
+export function UpdatesCta({ className, onNavigate, label = 'Get Updates', showIcon = true }) {
   const link = updatesLink()
-  const content = <><span>{label}</span><ArrowUpRight size={15} strokeWidth={1.5} aria-hidden="true" /></>
+  const content = (
+    <>
+      <span>{label}</span>
+      {showIcon && <ArrowUpRight size={15} strokeWidth={1.6} aria-hidden="true" />}
+    </>
+  )
   return link.external
-    ? <a className={className} href={link.href} target="_blank" rel="noopener noreferrer" aria-label={`${label} on WhatsApp (opens in a new tab)`}>{content}</a>
+    ? (
+      <a
+        className={className}
+        href={link.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`${label} on WhatsApp (opens in a new tab)`}
+      >
+        {content}
+      </a>
+    )
     : <Link className={className} to={link.href} onClick={onNavigate}>{content}</Link>
 }
 
 export function SiteHeader() {
-  const { pathname } = useLocation()
-  const [scrolled, setScrolled] = useState(false)
-  const [hidden, setHidden] = useState(false)
+  const { pathname, hash } = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
+  const headerRef = useRef(null)
+  const progressRef = useRef(null)
   const toggleRef = useRef(null)
   const panelRef = useRef(null)
 
-  useEffect(() => setMenuOpen(false), [pathname])
+  useEffect(() => setMenuOpen(false), [pathname, hash])
 
-  useEffect(() => {
-    let lastY = window.scrollY
-    let ticking = false
-    const update = () => {
-      const y = window.scrollY
-      setScrolled(y > 16)
-      if (Math.abs(y - lastY) > 6) {
-        setHidden(y > 480 && y > lastY)
-        lastY = y
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+
+      gsap.from('.o-header-logo, .o-nav-link, .o-menu-toggle', {
+        y: -10,
+        autoAlpha: 0,
+        duration: 0.45,
+        stagger: 0.04,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity,visibility',
+      })
+
+      if (progressRef.current) {
+        gsap.fromTo(
+          progressRef.current,
+          { scaleX: 0 },
+          {
+            scaleX: 1,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: document.documentElement,
+              start: 'top top',
+              end: 'bottom bottom',
+              scrub: 0.15,
+              invalidateOnRefresh: true,
+            },
+          },
+        )
       }
-      ticking = false
-    }
-    const onScroll = () => {
-      if (ticking) return
-      ticking = true
-      requestAnimationFrame(update)
-    }
-    update()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
+
+      ScrollTrigger.create({
+        start: 24,
+        end: 'max',
+        onToggle: (self) => {
+          headerRef.current?.classList.toggle('is-scrolled', self.isActive)
+        },
+      })
+    })
+  }, { scope: headerRef })
+
+  useGSAP(() => {
+    if (!menuOpen || !panelRef.current) return undefined
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+      gsap.from('.o-menu-link, .o-menu-foot', {
+        y: 16,
+        autoAlpha: 0,
+        duration: 0.36,
+        stagger: 0.045,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity,visibility',
+      })
+    })
+  }, { dependencies: [menuOpen], scope: headerRef })
 
   useEffect(() => {
     const root = document.documentElement
@@ -57,7 +121,8 @@ export function SiteHeader() {
         return
       }
       if (event.key !== 'Tab' || !panelRef.current) return
-      const focusable = [toggleRef.current, ...panelRef.current.querySelectorAll('a[href]')].filter(Boolean)
+      const focusable = [...panelRef.current.querySelectorAll('a[href], button:not([disabled])')]
+      if (!focusable.length) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
       if (event.shiftKey && document.activeElement === first) {
@@ -80,36 +145,33 @@ export function SiteHeader() {
 
   const headerClass = [
     'o-header',
-    scrolled && 'is-scrolled',
-    hidden && !menuOpen && 'is-hidden',
     menuOpen && 'is-menu-open',
   ].filter(Boolean).join(' ')
 
   return (
-    <header className={headerClass}>
+    <header ref={headerRef} className={headerClass}>
       <div className="o-header-bar">
         <Link to="/" className="o-header-logo" aria-label="The Orbit, home">
           <Logo tone="light" />
         </Link>
 
-        <nav className="o-nav" aria-label="Main">
-          {primaryNavigation.map((item) => {
-            const active = isActivePath(pathname, item.to)
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={`o-nav-link${active ? ' is-active' : ''}`}
-                aria-current={active ? 'page' : undefined}
-              >
-                {item.label}
-              </Link>
-            )
-          })}
-        </nav>
+        <div className="o-header-right">
+          <nav className="o-nav" aria-label="Main">
+            {HEADER_LINKS.map((item) => {
+              const active = isHeaderLinkActive(pathname, hash, item)
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`o-nav-link${active ? ' is-active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  {item.label}
+                </Link>
+              )
+            })}
+          </nav>
 
-        <div className="o-header-end">
-          <UpdatesCta className="o-header-cta" />
           <button
             ref={toggleRef}
             type="button"
@@ -124,6 +186,8 @@ export function SiteHeader() {
         </div>
       </div>
 
+      <div ref={progressRef} className="o-scroll-progress" aria-hidden="true" />
+
       <div
         id="o-mobile-menu"
         ref={panelRef}
@@ -134,8 +198,8 @@ export function SiteHeader() {
         hidden={!menuOpen}
       >
         <nav className="o-menu-nav" aria-label="Mobile">
-          {primaryNavigation.map((item) => {
-            const active = isActivePath(pathname, item.to)
+          {HEADER_LINKS.map((item) => {
+            const active = isHeaderLinkActive(pathname, hash, item)
             return (
               <Link
                 key={item.to}
@@ -150,7 +214,6 @@ export function SiteHeader() {
           })}
         </nav>
         <div className="o-menu-foot">
-          <UpdatesCta className="o-button o-button-light" label="Get weekly updates" onNavigate={() => setMenuOpen(false)} />
           <div className="o-menu-social">
             {communityLinks.map(({ name, url }) => {
               const href = validExternalUrl(url)
