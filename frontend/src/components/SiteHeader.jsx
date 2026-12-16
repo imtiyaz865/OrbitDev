@@ -4,19 +4,22 @@ import { ArrowUpRight } from 'lucide-react'
 import { Logo } from './Logo.jsx'
 import { communityLinks, validExternalUrl } from '../data/communityLinks.js'
 import { isActivePath, primaryNavigation, updatesLink } from '../data/navigation.js'
-import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
+import { useScrollDirection } from '../hooks/useScrollDirection.js'
+import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
+import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 const HEADER_LINKS = [
   { to: '/', label: 'Home' },
   { to: '/#about', label: 'About', hash: '#about' },
   { to: '/events', label: 'Events' },
-  { to: '/community', label: 'Community' },
+  { to: '/communities', label: 'Community' },
   { to: '/#collaborations', label: 'Collaborations', hash: '#collaborations' },
 ]
 
 function isHeaderLinkActive(pathname, hash, item) {
   if (item.hash) return pathname === '/' && hash === item.hash
   if (item.to === '/') return pathname === '/' && hash !== '#about' && hash !== '#collaborations'
+  if (item.to === '/communities') return isActivePath(pathname, '/communities') || isActivePath(pathname, '/community')
   return isActivePath(pathname, item.to)
 }
 
@@ -46,12 +49,27 @@ export function UpdatesCta({ className, onNavigate, label = 'Get Updates', showI
 export function SiteHeader() {
   const { pathname, hash } = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [focusWithin, setFocusWithin] = useState(false)
   const headerRef = useRef(null)
   const progressRef = useRef(null)
   const toggleRef = useRef(null)
   const panelRef = useRef(null)
+  const { headerResetKey } = usePageTransition()
+  const { hidden, scrolled } = useScrollDirection({
+    disabled: menuOpen || focusWithin,
+    resetKey: headerResetKey,
+  })
+  const isHome = pathname === '/'
+  const isSolid = !isHome || scrolled || menuOpen
+  const isHidden = hidden && !menuOpen && !focusWithin
 
   useEffect(() => setMenuOpen(false), [pathname, hash])
+
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('is-header-hidden', isHidden)
+    return () => root.classList.remove('is-header-hidden')
+  }, [isHidden])
 
   useGSAP(() => {
     return runWithMotion(({ motion }) => {
@@ -83,14 +101,6 @@ export function SiteHeader() {
           },
         )
       }
-
-      ScrollTrigger.create({
-        start: 24,
-        end: 'max',
-        onToggle: (self) => {
-          headerRef.current?.classList.toggle('is-scrolled', self.isActive)
-        },
-      })
     })
   }, { scope: headerRef })
 
@@ -145,11 +155,24 @@ export function SiteHeader() {
 
   const headerClass = [
     'o-header',
+    isSolid && 'is-scrolled',
+    isHidden && 'is-hidden',
     menuOpen && 'is-menu-open',
   ].filter(Boolean).join(' ')
 
   return (
-    <header ref={headerRef} className={headerClass}>
+    <>
+      <div ref={progressRef} className="o-scroll-progress" aria-hidden="true" />
+      <header
+        ref={headerRef}
+        className={headerClass}
+        onFocus={() => setFocusWithin(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setFocusWithin(false)
+          }
+        }}
+      >
       <div className="o-header-bar">
         <Link to="/" className="o-header-logo" aria-label="The Orbit, home">
           <Logo tone="light" />
@@ -186,8 +209,6 @@ export function SiteHeader() {
         </div>
       </div>
 
-      <div ref={progressRef} className="o-scroll-progress" aria-hidden="true" />
-
       <div
         id="o-mobile-menu"
         ref={panelRef}
@@ -223,5 +244,6 @@ export function SiteHeader() {
         </div>
       </div>
     </header>
+    </>
   )
 }

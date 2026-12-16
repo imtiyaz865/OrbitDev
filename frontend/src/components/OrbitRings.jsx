@@ -1,3 +1,5 @@
+import { communityInitials } from '../utils/communityLogo.js'
+
 /**
  * The Orbit's hero geometry, restored from the original design: faint axes,
  * an outer orbit, a dashed mid orbit, an inner orbit and two orbiting bodies.
@@ -22,17 +24,29 @@ export function OrbitRings({ className = '' }) {
 }
 
 /**
- * Consistent artwork for events without a banner: a quiet orbit mark on
- * black. Never initials or invented imagery.
+ * Consistent artwork for events without a banner (or when an image fails):
+ * deep gradient + faint orbit rings + large community initials (+ optional time).
  */
-export function EventArtwork() {
+export function EventArtwork({ communityName = '', color, eventTime = '' } = {}) {
+  const initials = communityName ? communityInitials(communityName) : ''
+  const style = color && /^#[0-9a-f]{6}$/i.test(color)
+    ? { '--artwork-tint': color }
+    : undefined
+
   return (
-    <div className="o-artwork" aria-hidden="true">
+    <div className="o-artwork" style={style} aria-hidden="true">
       <svg viewBox="0 0 100 100" focusable="false">
         <circle cx="50" cy="50" r="44" className="o-artwork-orbit" />
+        <circle cx="50" cy="50" r="28" className="o-artwork-orbit" />
         <circle cx="50" cy="50" r="17" className="o-artwork-core" />
         <circle cx="81.1" cy="18.9" r="4.2" className="o-artwork-body" />
       </svg>
+      {(initials || eventTime) && (
+        <div className="o-artwork-meta">
+          {initials && <span className="o-artwork-initials">{initials}</span>}
+          {eventTime && <span className="o-artwork-time">{eventTime}</span>}
+        </div>
+      )}
     </div>
   )
 }

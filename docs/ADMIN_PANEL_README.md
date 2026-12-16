@@ -57,11 +57,12 @@ Supabase (service-role client, backend/src/services/supabase.js)
  │        claim_report_delivery, finish_report_delivery
  └─ public.profiles, extraction_runs, audit_logs, report_deliveries, monthly_report_schedule
 
-External: Gemini (optional research during import), SMTP (optional reports),
+External: Firecrawl (URL extraction on admin import, explicit "Refresh now", and external daily cron only — no in-process timer),
+          Gemini (optional research during import), SMTP (optional reports),
           public event pages (fetched by backend/src/services/safeFetch.js)
 
-Scheduled: backend/src/jobs/runScheduledTasks.js (npm run jobs:run) → purge deleted events
-           older than 30 days + monthly report e-mail.
+Scheduled: backend/src/jobs/refreshEvents.js (npm run jobs:refresh or GitHub Actions -> POST /api/cron/refresh-events daily at 06:00 IST for events within 14 days, 22h dedupe)
+           backend/src/jobs/runScheduledTasks.js (npm run jobs:run) -> purge deleted events older than 30 days + monthly report e-mail.
 ```
 
 ### How frontend and backend communicate

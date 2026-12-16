@@ -1,60 +1,172 @@
-import { ArrowUpRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Calendar, MapPin } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { eventDateInIndia, formatEventTimeInIndia, formatIndiaDate } from '../utils/times.js'
 import { eventTimingStatus } from '../utils/eventStatus.js'
-import { registrationStatusInfo } from '../utils/registrationStatus.js'
-import { EventArtwork } from './OrbitRings.jsx'
-import { EventImage } from './EventImage.jsx'
+import { normalizeRegistrationStatus } from '../utils/registrationStatus.js'
+import { validateHttpUrl } from '../utils/communityLogo.js'
+import { EventBanner } from './EventBanner.jsx'
 
-const TYPE_ACCENTS = {
-  Meetup: '#55D6DF',
-  Hackathon: '#2563EB',
-  Buildathon: '#174AA8',
-  Workshop: '#91E9DF',
-  Conference: '#A4AFCA',
-  'Tech Talk': '#55D6DF',
-  Networking: '#45BBD0',
-  Competition: '#2563EB',
-  Webinar: '#91E9DF',
+const STATUS_PILL_META = {
+  open: { label: 'Open', className: 'is-open' },
+  waitlist: { label: 'Waitlist', className: 'is-waitlist' },
+  closed: { label: 'Closed', className: 'is-closed' },
+  sold_out: { label: 'Sold out', className: 'is-closed' },
 }
 
-export function EventCard({ event }) {
-  const dateKey = eventDateInIndia(event)
-  const date = dateKey ? formatIndiaDate(dateKey, { weekday: 'short', day: 'numeric', month: 'short' }) : ''
-  const time = formatEventTimeInIndia(event).replace(/^0/, '')
-  const organizer = event.organizer_name?.trim()
-  const type = event.event_type?.trim() || 'Tech event'
-  const typeColor = TYPE_ACCENTS[type] || '#55D6DF'
-  const name = event.name?.trim() || 'Untitled event'
-  const status = eventTimingStatus(event)
-  // Registration availability is irrelevant once an event has ended.
-  const registration = status?.key === 'ended' ? null : registrationStatusInfo(event.registration_status)
-  const objectPosition = event.banner_object_position || event.image_position || 'center'
+const MISSING_VENUE_RE = /^(?:not[\s_-]?specified|n\/a|na|tbd|tba|none|unknown|null|undefined|-+|\/(?:null|email|undefined|none))$/i
+
+function resolveVenueLabel(event) {
+  const mode = event.attendance_mode?.trim().toLowerCase()
+  if (mode === 'online') return 'Online'
+  const venue = event.venue_name?.trim()
+  if (venue && !MISSING_VENUE_RE.test(venue)) return venue
+  const city = event.city?.trim()
+  if (city && !MISSING_VENUE_RE.test(city)) return city
+  if (mode === 'mixed') return 'Online'
+  return ''
+}
+
+function CommunityLogoMark({ url }) {
+  const [failed, setFailed] = useState(false)
+  const safeUrl = validateHttpUrl(url).url
+
+  useEffect(() => {
+    setFailed(false)
+  }, [safeUrl])
+
+  if (!safeUrl || failed) return null
 
   return (
-    <Link to={`/events/${event.slug}`} className={`o-card${status?.key === 'ended' ? ' is-ended' : ''}`}>
+    <img
+      className="o-card-community-logo"
+      src={safeUrl}
+      alt=""
+      width={18}
+      height={18}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+export function EventCard({
+  event,
+  priority = false,
+  staggerIndex = -1,
+  listView = false,
+}) {
+  const time = formatEventTimeInIndia(event).replace(/^0/, '')
+  const dateStr = eventDateInIndia(event)
+  const dateLabel = dateStr
+    ? formatIndiaDate(dateStr, { day: 'numeric', month: 'short', year: 'numeric' })
+    : ''
+  const dateTimeText = [dateLabel, time].filter(Boolean).join(' · ')
+  const communityName = event.community?.name?.trim() || event.organizer_name?.trim() || ''
+  const communityLogo = event.community?.logo_url || event.organizer_logo_url || ''
+  const categoryLabel = event.event_type?.trim() || 'Tech event'
+  const name = event.name?.trim() || 'Untitled event'
+  const venueText = resolveVenueLabel(event)
+  const listSubline = [communityName, time].filter(Boolean).join(' · ')
+
+  const timing = eventTimingStatus(event)
+  const isEnded = timing?.key === 'ended'
+  const regKey = isEnded ? null : normalizeRegistrationStatus(event.registration_status)
+  const statusMeta = isEnded
+    ? { label: 'Ended', className: 'is-ended' }
+    : regKey && STATUS_PILL_META[regKey]
+      ? STATUS_PILL_META[regKey]
+      : null
+
+  const cardStyle = staggerIndex >= 0 && staggerIndex < 8
+    ? { '--card-delay': `${staggerIndex * 40}ms` }
+    : undefined
+
+  return (
+    <Link
+      to={`/events/${event.slug}`}
+      className={`o-card${isEnded ? ' is-ended' : ''}${staggerIndex >= 0 && staggerIndex < 8 ? ' is-animated' : ''}`}
+      style={cardStyle}
+    >
       <div className="o-card-media">
-        <EventImage src={event.banner_url} width={800} adaptive objectPosition={objectPosition} fallback={<EventArtwork />} />
-        {status && <span className={`o-card-status is-${status.key}`}>{status.label}</span>}
+        <EventBanner
+          event={event}
+          alt={event.banner_url || event.image_url_800 || event.image_url_400 ? `${name} banner` : ''}
+          sizes={listView ? '72px' : '(min-width:1280px) 25vw, (min-width:1024px) 33vw, (min-width:640px) 50vw, 100vw'}
+          priority={priority}
+          frameRatio={16 / 10}
+          eventTime={time}
+        />
+
+        {!listView && (
+          <div className="o-card-overlays">
+            <span className="o-card-cat-pill">{categoryLabel}</span>
+            {statusMeta && (
+              <span className={`o-card-status-pill ${statusMeta.className}`}>
+                {statusMeta.label}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {listView ? (
+        <div className="o-card-body">
+          <h3 className="o-card-title">{name}</h3>
+          {listSubline && <p className="o-card-list-sub">{listSubline}</p>}
+        </div>
+      ) : (
+        <div className="o-card-body">
+          {communityName && (
+            <div className="o-card-community">
+              <CommunityLogoMark url={communityLogo} />
+              <span className="o-card-community-name">{communityName}</span>
+            </div>
+          )}
+
+          <h3 className="o-card-title">{name}</h3>
+
+          {(venueText || dateTimeText) && (
+            <div className="o-card-meta">
+              {venueText && (
+                <span className="o-card-meta-venue">
+                  <MapPin size={16} strokeWidth={1.6} aria-hidden="true" />
+                  <span>{venueText}</span>
+                </span>
+              )}
+              {dateTimeText && (
+                <span className="o-card-meta-datetime">
+                  <Calendar size={16} strokeWidth={1.6} aria-hidden="true" />
+                  <span>{dateTimeText}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Link>
+  )
+}
+
+export function EventCardSkeleton() {
+  return (
+    <div className="o-card is-skeleton" aria-hidden="true">
+      <div className="o-card-media">
+        <div className="o-card-skel-media o-shimmer" />
       </div>
       <div className="o-card-body">
-        <p className="o-card-when">
-          {date && <span>{date}</span>}
-          <span>{time || 'Time TBC'}</span>
-        </p>
-        <h3 className="o-card-title">{name}</h3>
-        <p className={`o-card-org${organizer ? '' : ' is-muted'}`}>{organizer || 'Organiser to be announced'}</p>
-        <p className="o-card-foot">
-          <span className="o-card-meta">
-            <span className="o-card-type">
-              <i className="o-card-type-dot" style={{ background: typeColor }} aria-hidden="true" />
-              {type}
-            </span>
-            {registration && <span className={`o-card-reg is-${registration.key}`}><i aria-hidden="true" />{registration.label}</span>}
-          </span>
-          <ArrowUpRight className="o-card-arrow" size={15} strokeWidth={1.5} aria-hidden="true" />
-        </p>
+        <span className="o-card-skel-line is-comm o-shimmer" />
+        <div className="o-card-skel-title">
+          <span className="o-card-skel-line is-t1 o-shimmer" />
+          <span className="o-card-skel-line is-t2 o-shimmer" />
+        </div>
+        <div className="o-card-meta">
+          <span className="o-card-skel-line is-meta-venue o-shimmer" />
+          <span className="o-card-skel-line is-meta-time o-shimmer" />
+        </div>
       </div>
-    </Link>
+    </div>
   )
 }

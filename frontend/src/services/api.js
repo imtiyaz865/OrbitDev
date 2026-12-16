@@ -23,4 +23,6 @@ export const api = {
     { signal },
   ),
   getEvent: (slug, signal) => request(`/events/${encodeURIComponent(slug)}`, { signal }),
+  getCommunities: (signal) => request('/communities', { signal }),
+  getCommunity: (slug, signal) => request(`/communities/${encodeURIComponent(slug)}`, { signal }),
 }

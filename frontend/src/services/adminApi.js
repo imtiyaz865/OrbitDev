@@ -53,11 +53,35 @@ export const adminApi = {
   },
   getIntegrationSettings: () => request('/admin/settings/integrations'),
   getEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}`),
+  getEventChanges: (id) => request(`/admin/events/${encodeURIComponent(id)}/changes`),
+  refreshEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}/refresh`, { method: 'POST' }),
   importEvent: (url, { signal, updateExisting = false, allowDuplicate = false } = {}) => request('/admin/import', { method: 'POST', body: JSON.stringify({ url, update_existing: updateExisting, allow_duplicate: allowDuplicate }), signal }),
   checkDuplicates: (candidate) => request('/admin/events/check-duplicates', { method: 'POST', body: JSON.stringify(candidate) }),
   // allowDuplicate is sent only after the administrator confirms a flagged match is a different event.
   createEvent: (event, { allowDuplicate = false } = {}) => request('/admin/events', { method: 'POST', body: JSON.stringify(allowDuplicate ? { ...event, allow_duplicate: true } : event) }),
   updateEvent: (id, event) => request(`/admin/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(event) }),
+  refetchEventBanner: (id, url) => request(`/admin/events/${encodeURIComponent(id)}/banner/refetch`, {
+    method: 'POST',
+    body: JSON.stringify(url ? { url } : {}),
+  }),
+  uploadEventBanner: async (id, file) => {
+    const { data: { session } } = await getSupabaseClient().auth.getSession()
+    if (!session?.access_token) throw new Error('Your session has ended. Sign in again.')
+    const response = await fetch(`${API_BASE_URL}/admin/events/${encodeURIComponent(id)}/banner/upload`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': file?.type || 'application/octet-stream',
+      },
+      body: file,
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(payload.error?.message || `Upload failed (${response.status})`)
+    }
+    return payload.data ?? payload
+  },
   publishEvent: (id, { allowDuplicate = false } = {}) => request(`/admin/events/${encodeURIComponent(id)}/publish`, { method: 'POST', ...(allowDuplicate ? { body: JSON.stringify({ allow_duplicate: true }) } : {}) }),
   unpublishEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}/unpublish`, { method: 'POST' }),
   deleteEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -65,4 +89,15 @@ export const adminApi = {
   permanentlyDeleteEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}/permanent`, { method: 'DELETE' }),
   exportEvents: () => download('/admin/export/events.xlsx'),
   emailEventReport: () => request('/admin/reports/send', { method: 'POST' }),
+  getCommunities: (query = {}, { signal } = {}) => {
+    const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value !== '' && value != null))
+    return request(`/admin/communities?${params}`, { signal })
+  },
+  createCommunity: (community) => request('/admin/communities', { method: 'POST', body: JSON.stringify(community) }),
+  updateCommunity: (id, community) => request(`/admin/communities/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(community) }),
+  deleteCommunity: (id) => request(`/admin/communities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadCommunityLogo: ({ dataUrl, nameHint }) => request('/admin/communities/logo', {
+    method: 'POST',
+    body: JSON.stringify({ data_url: dataUrl, name_hint: nameHint }),
+  }),
 }

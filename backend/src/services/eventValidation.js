@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { TZ } from '../config/timezone.js'
 import { normalizeRegistrationStatus } from './registrationStatus.js'
 
 function minutePrecisionTime(value) {
@@ -64,6 +65,7 @@ export const eventSchema = z.object({
   organizer_name: textValue,
   organizer_website: optionalPublicUrl,
   organizer_logo_url: optionalPublicUrl,
+  community_id: z.preprocess((value) => value === '' ? null : value, z.string().uuid().nullable()).optional(),
   sponsors: z.array(entrySchema).max(100).optional(),
   speakers: z.array(entrySchema).max(100).optional(),
   agenda_items: z.array(entrySchema).max(150).optional(),
@@ -83,6 +85,13 @@ export const eventSchema = z.object({
   }, z.string().max(240).nullable()).optional(),
   banner_url: optionalPublicUrl,
   original_banner_url: optionalPublicUrl,
+  image_url_400: optionalPublicUrl,
+  image_url_800: optionalPublicUrl,
+  image_url_1200: optionalPublicUrl,
+  image_blur: textValue,
+  image_color: z.preprocess((value) => value === '' ? null : value, z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable()).optional(),
+  image_width: z.preprocess((value) => value === '' || value == null ? null : Number(value), z.number().int().positive().nullable()).optional(),
+  image_height: z.preprocess((value) => value === '' || value == null ? null : Number(value), z.number().int().positive().nullable()).optional(),
   source_url: optionalPublicUrl,
   source_platform: textValue,
   source_title: textValue,
@@ -93,6 +102,18 @@ export const eventSchema = z.object({
   verification_status: textValue,
   extracted_at: nullableDateTime,
   last_verified_at: nullableDateTime,
+  last_checked_at: nullableDateTime,
+  last_changed_at: nullableDateTime,
+  refresh_fail_count: z.preprocess(
+    (value) => value === '' || value == null ? undefined : Number(value),
+    z.number().int().min(0),
+  ).optional(),
+  needs_review: z.boolean().optional(),
+  manually_edited_fields: z.array(z.string().max(100)).max(100).optional(),
+  auto_update_enabled: z.boolean().optional(),
+  suggested_status: textValue,
+  review_reason: textValue,
+  unlock_fields: z.array(z.string().max(100)).max(100).optional(),
   status: z.enum(['draft', 'published', 'archived']).optional(),
 })
 
@@ -154,6 +175,10 @@ function instantMatchesLocal(value, date, time, timezone) {
 export function prepareEventUpdate(current, updates) {
   const merged = { ...current, ...updates }
   const persisted = { ...updates }
+  if (!merged.timezone && !Object.hasOwn(current || {}, 'timezone') && !Object.hasOwn(updates, 'timezone')) {
+    merged.timezone = TZ
+    persisted.timezone = TZ
+  }
   if (merged.timezone && !validTimezone(merged.timezone)) {
     return { error: 'Enter a valid IANA timezone.' }
   }

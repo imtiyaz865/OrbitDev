@@ -1,45 +1,96 @@
 import express from 'express'
+import compression from 'compression'
 import cors from 'cors'
 import helmet from 'helmet'
-import { rateLimit } from 'express-rate-limit'
 import { eventsRouter } from './routes/events.js'
+import { communitiesRouter } from './routes/communities.js'
 import { adminRouter } from './routes/admin.js'
+import { cronRouter } from './routes/cron.js'
+import { authRouter } from './routes/auth.js'
+import {
+  createSecurityLimiters,
+  parseTrustProxy,
+  requestTimeoutMiddleware,
+  resolveAllowedOrigins,
+  whenQueryHasSearch,
+} from './middleware/security.js'
 
 export function createApp() {
   const app = express()
-  const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean)
+  const allowedOrigins = resolveAllowedOrigins(process.env)
+  const limiters = createSecurityLimiters()
 
+  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY))
+  app.set('etag', 'weak')
   app.disable('x-powered-by')
-  app.use(helmet())
+  app.use(compression())
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+      },
+    },
+    frameguard: { action: 'deny' },
+    hsts: { maxAge: 31_536_000, includeSubDomains: true },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  }))
+  app.use((_request, response, next) => {
+    response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()')
+    next()
+  })
   app.use(cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true)
+      const normalized = origin ? origin.trim().replace(/\/+$/, '') : ''
+      if (!origin || allowedOrigins.includes(normalized)) return callback(null, true)
       return callback(new Error('Origin is not allowed by CORS'))
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Cron-Secret'],
     // Every admin call sends an Authorization header, which triggers a CORS preflight
     // when the API is on another origin. Let browsers reuse an allowed preflight for
     // 10 minutes instead of repeating it before each request. Origins are still checked.
     maxAge: 600,
   }))
-  app.use(express.json({ limit: '1mb' }))
-  app.use('/api/admin/import', rateLimit({
-    windowMs: 60_000,
-    limit: 10,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-  }))
+  app.use(requestTimeoutMiddleware())
 
-  app.get('/api/health', (_request, response) => response.json({ data: { status: 'ok' } }))
-  app.use('/api/events', eventsRouter)
-  app.use('/api/admin', adminRouter)
+  const defaultJsonParser = express.json({ limit: '100kb' })
+  app.use((request, response, next) => {
+    if (request.path === '/api/admin/communities/logo') return next()
+    return defaultJsonParser(request, response, next)
+  })
+
+  app.get('/api/health', ...limiters.publicRead, (_request, response) => {
+    response.setHeader('Cache-Control', 'no-store')
+    return response.json({ data: { status: 'ok' } })
+  })
+
+  app.use('/api/auth/login', ...limiters.adminLogin)
+  app.use('/api/auth', authRouter)
+
+  app.use('/api/events', ...limiters.publicRead, ...whenQueryHasSearch(limiters.searchHeavy), eventsRouter)
+  app.use('/api/communities/:slug', ...limiters.searchHeavy)
+  app.use('/api/communities', ...limiters.publicRead, ...whenQueryHasSearch(limiters.searchHeavy), communitiesRouter)
+
+  app.use('/api/admin/import', ...limiters.adminImport)
+  app.use('/api/admin/events/:id/refresh', ...limiters.searchHeavy)
+  app.use('/api/admin/events/:id/banner', ...limiters.searchHeavy)
+  app.use('/api/admin/export', ...limiters.searchHeavy)
+  app.use('/api/admin/reports', ...limiters.searchHeavy)
+  app.use('/api/admin/communities/logo', ...limiters.searchHeavy)
+  app.use('/api/admin', ...limiters.adminApi, ...whenQueryHasSearch(limiters.searchHeavy), adminRouter)
+
+  app.use('/api/cron', ...limiters.cron, cronRouter)
 
   app.use((error, _request, response, _next) => {
     if (error?.type === 'entity.too.large') {
       return response.status(413).json({ error: { message: 'Request body is too large.' } })
+    }
+    if (error?.type === 'entity.parse.failed') {
+      return response.status(400).json({ error: { message: 'Malformed JSON request body.' } })
     }
     if (error?.message === 'Origin is not allowed by CORS') {
       return response.status(403).json({ error: { message: error.message } })

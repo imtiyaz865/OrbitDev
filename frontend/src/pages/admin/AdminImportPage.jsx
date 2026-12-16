@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ExternalLink, ImagePlus, Link2, LoaderCircle, Plus, Trash2 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { TimeField } from '../../components/TimeField.jsx'
+import { CommunitySelect } from '../../components/admin/CommunitySelect.jsx'
 import { adminApi } from '../../services/adminApi.js'
 import { isoToZonedInput, zonedDateTimeToIso } from '../../utils/weekends.js'
 import { format12HourTime, INDIA_TIME_ZONE } from '../../utils/times.js'
@@ -18,7 +19,7 @@ const emptyEvent = {
   name: '', slug: '', description: '', event_type: '', tags: [],
   start_at: null, end_at: null, start_date: '', start_time: '', end_date: '', end_time: '', timezone: '',
   attendance_mode: '', venue_name: '', address: '', city: '', online_details: '',
-  organizer_name: '', organizer_website: '', organizer_logo_url: '',
+  community_id: null, organizer_name: '', organizer_website: '', organizer_logo_url: '',
   sponsors: [], speakers: [], agenda_items: [],
   registration_url: '', registration_fee_type: '', registration_amount: '', registration_currency: '', registration_deadline: '', registration_status: 'not_announced',
   banner_url: '', source_url: '', source_platform: '', source_title: '',
@@ -53,7 +54,24 @@ export function AdminImportPage({ manual = false }) {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [invalidTimes, setInvalidTimes] = useState({})
   const [timeInputGeneration, setTimeInputGeneration] = useState(0)
+  const [communities, setCommunities] = useState([])
+  const [communitiesLoading, setCommunitiesLoading] = useState(true)
+  const [communityHint, setCommunityHint] = useState('')
+  const [communityMatchedName, setCommunityMatchedName] = useState('')
   const submissionLock = useRef(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    adminApi.getCommunities({ page_size: 500 }, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setCommunities(data.communities || [])
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setCommunitiesLoading(false)
+      })
+    return () => controller.abort()
+  }, [])
 
   function validateTime(key, invalid) {
     setInvalidTimes((current) => current[key] === invalid ? current : { ...current, [key]: invalid })
@@ -114,6 +132,8 @@ export function AdminImportPage({ manual = false }) {
     setTimeInputGeneration((generation) => generation + 1)
     setBusy(true)
     setInvalidTimes({})
+    setCommunityHint('')
+    setCommunityMatchedName('')
     try {
       const extraction = await adminApi.importEvent(url.trim(), { allowDuplicate })
       if (extraction.research?.status === 'skipped_duplicate') {
@@ -128,6 +148,14 @@ export function AdminImportPage({ manual = false }) {
         showDuplicateToast(extraction.duplicates, { onProceed: () => setDuplicateConfirmed(true), proceedLabel: 'Not a duplicate — keep editing' })
       }
       const fields = extraction.fields || {}
+      const matched = extraction.community_match || null
+      if (matched?.community_id) {
+        setCommunityMatchedName(matched.community_name || '')
+        setCommunityHint('')
+      } else {
+        setCommunityMatchedName('')
+        setCommunityHint('Community not detected, you can pick one or add a new one')
+      }
       // Event type and registration status carry how they were decided (and the type's confidence).
       const decided = Object.fromEntries(['event_type', 'registration_status']
         .filter((key) => extraction.field_provenance?.[key])
@@ -135,6 +163,8 @@ export function AdminImportPage({ manual = false }) {
       setEvent({
         ...emptyEvent,
         ...fields,
+        community_id: matched?.community_id || null,
+        organizer_name: fields.organizer_name || matched?.community_name || '',
         timezone: fields.timezone || INDIA_TIME_ZONE,
         name: fields.name || '',
         slug: slugify(fields.name || ''),
@@ -239,6 +269,8 @@ export function AdminImportPage({ manual = false }) {
           setTimeInputGeneration((generation) => generation + 1)
           setImageFailed(false)
           setPreviewOpen(false)
+          setCommunityHint('')
+          setCommunityMatchedName('')
           return
         }
         navigate(`/admin/events/${saved.id}/edit`)
@@ -264,7 +296,7 @@ export function AdminImportPage({ manual = false }) {
         <label htmlFor="source-url"><Link2 size={16} /> EVENT PAGE URL</label>
         <div><input id="source-url" type="url" placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} required disabled={busy || saving} /><button className="admin-primary-button" disabled={busy || saving || !url.trim()}>{busy ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={15} />}{busy ? 'Fetching details…' : 'Fetch event details'}</button></div>
         <p>Public event pages only. Retrieved details are reviewable before publishing; sites that block access can still be entered manually.</p>
-        <button className="manual-entry-link" type="button" onClick={() => { setDuplicateConfirmed(false); setResult({ mode: 'manual', fields: {}, missing_fields: [], extracted_field_count: 0, extracted_at: null }); setEvent(blankManualEvent()); setInvalidTimes({}); setTimeInputGeneration((generation) => generation + 1); setError('') }}>Or start with a blank event record</button>
+        <button className="manual-entry-link" type="button" onClick={() => { setDuplicateConfirmed(false); setResult({ mode: 'manual', fields: {}, missing_fields: [], extracted_field_count: 0, extracted_at: null }); setEvent(blankManualEvent()); setInvalidTimes({}); setTimeInputGeneration((generation) => generation + 1); setError(''); setCommunityHint(''); setCommunityMatchedName('') }}>Or start with a blank event record</button>
         {url && <div className="source-preview">
           <div className="source-preview-mark"><ExternalLink size={17} /></div>
           <div className="source-preview-copy"><strong>{sourceHostname(url)}</strong><span>{url}</span></div>
@@ -291,7 +323,6 @@ export function AdminImportPage({ manual = false }) {
             <Field label="End date" status={fieldStatus('end_date')}><input type="date" value={event.end_date || ''} onChange={(e) => update('end_date', e.target.value)} /></Field>
             <Field label="End time" status={fieldStatus('end_time')}><TimeField value={event.end_time} onChange={(value) => update('end_time', value)} onValidationChange={(invalid) => validateTime('end_time', invalid)} resetKey={timeInputGeneration} /></Field>
           </div></section>
-          <p className="form-provenance-note">Event times are stored in Asia/Kolkata. Confirm any timezone conversion warnings against the original source.</p>
 
           <section className="form-section"><SectionHead letter="C" title="Venue & attendance" /><div className="form-grid">
             <Field label="Attendance mode"><select value={event.attendance_mode || ''} onChange={(e) => update('attendance_mode', e.target.value)}><option value="">Not specified</option><option value="offline">In person</option><option value="online">Online</option><option value="mixed">Hybrid</option></select></Field>
@@ -302,9 +333,39 @@ export function AdminImportPage({ manual = false }) {
           </div></section>
 
           <section className="form-section"><SectionHead letter="D" title="Organizer" /><div className="form-grid">
-            <Field label="Community / organization"><input value={event.organizer_name || ''} onChange={(e) => update('organizer_name', e.target.value)} /></Field>
+            <div className="field-full">
+              <CommunitySelect
+                communities={communities}
+                loading={communitiesLoading}
+                value={event.community_id || null}
+                fallbackName={event.organizer_name || ''}
+                detectionHint={communityHint}
+                detectionMatchedName={communityMatchedName}
+                onSelectCommunity={(community) => {
+                  setCommunityHint('')
+                  if (community) {
+                    setCommunityMatchedName('')
+                    setEvent((current) => ({
+                      ...current,
+                      community_id: community.id,
+                      organizer_name: community.name,
+                      organizer_website: current.organizer_website || community.website || '',
+                      organizer_logo_url: current.organizer_logo_url || community.logo_url || '',
+                    }))
+                  } else {
+                    setCommunityMatchedName('')
+                    update('community_id', null)
+                  }
+                }}
+                onFallbackNameChange={(name) => update('organizer_name', name)}
+                onCommunityCreated={(created) => {
+                  setCommunities((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
+                  setCommunityHint('')
+                }}
+              />
+            </div>
             <Field label="Website"><input type="url" value={event.organizer_website || ''} onChange={(e) => update('organizer_website', e.target.value)} /></Field>
-            <Field label="Logo URL" className="field-full"><input type="url" value={event.organizer_logo_url || ''} onChange={(e) => update('organizer_logo_url', e.target.value)} /></Field>
+            <Field label="Logo URL"><input type="url" value={event.organizer_logo_url || ''} onChange={(e) => update('organizer_logo_url', e.target.value)} /></Field>
           </div></section>
 
           <RepeatableSection letter="E" title="Sponsors" items={event.sponsors} fields={[['name', 'Name'], ['website', 'Website URL'], ['logo_url', 'Logo URL']]} onAdd={() => addItem('sponsors', { name: '', website: '', logo_url: '' })} onEdit={(i, f, v) => editItem('sponsors', i, f, v)} onRemove={(i) => removeItem('sponsors', i)} />
@@ -316,7 +377,7 @@ export function AdminImportPage({ manual = false }) {
             <Field label="Fee type"><select value={event.registration_fee_type || ''} onChange={(e) => update('registration_fee_type', e.target.value)}><option value="">Unknown</option><option value="free">Free</option><option value="paid">Paid</option><option value="donation">Donation</option></select></Field>
             <Field label="Amount"><input type="number" min="0" step="0.01" value={event.registration_amount || ''} onChange={(e) => update('registration_amount', e.target.value)} /></Field>
             <Field label="Currency"><input value={event.registration_currency || ''} onChange={(e) => update('registration_currency', e.target.value)} placeholder="USD" /></Field>
-            <Field label="Deadline"><input type="datetime-local" value={isoToZonedInput(event.registration_deadline, event.timezone)} onChange={(e) => update('registration_deadline', e.target.value)} /></Field>
+            <Field label="Deadline"><input type="datetime-local" value={isoToZonedInput(event.registration_deadline, INDIA_TIME_ZONE)} onChange={(e) => update('registration_deadline', e.target.value)} /></Field>
             <Field label="Registration status"><select value={registrationStatusSelectValue(event.registration_status)} onChange={(e) => update('registration_status', e.target.value)}>{registrationStatusOptions(event.registration_status).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select><FieldOrigin field="registration_status" provenance={event.field_provenance?.registration_status} /></Field>
           </div></section>
 
@@ -352,7 +413,7 @@ export function AdminImportPage({ manual = false }) {
               <button className="admin-primary-button" disabled={saving || busy || !event.name.trim() || !event.slug} onClick={() => save('draft')}>{saving ? 'Saving…' : 'Save draft'} <ArrowRight size={15} /></button>
               <button className="admin-secondary-button" disabled={saving || busy || !event.name.trim() || !event.start_date || !event.timezone} onClick={() => save('published')}>{saving ? 'Publishing…' : 'Publish event'} <ArrowUpRight size={15} /></button>
             </div>
-            <p className="publish-note">{!event.start_date ? 'Publishing requires a start date. Fill in the missing event details first.' : `Event times use ${INDIA_TIME_ZONE}. You can edit or unpublish this event at any time.`}</p>
+            <p className="publish-note">{!event.start_date ? 'Publishing requires a start date. Fill in the missing event details first.' : 'You can edit or unpublish this event at any time.'}</p>
           </div>
         </aside>
       </div>}

@@ -78,6 +78,11 @@ Only the backend needs the following optional integration variables. Keep every 
 
 | Variable | Required for | Notes |
 | --- | --- | --- |
+| `FIRECRAWL_API_KEY` | URL extraction & daily event refresh | Server-side Firecrawl API key (only used by Import by URL, manual "Refresh now", and the external daily refresh). |
+| `FIRECRAWL_MIN_DELAY_MS` | Refresh rate-limit pacing | Minimum milliseconds between live Firecrawl calls in the daily job (enforced floor `2500`, default `3000`). |
+| `CRON_SECRET` | `POST /api/cron/refresh-events` | Secret checked via `x-cron-secret` header before triggering the background refresh job. |
+| `ALLOWED_ORIGINS` | Backend CORS allowlist | Comma-separated production frontend origin(s) plus dev localhost origins. |
+| `TRUST_PROXY` | Proxy client IP detection | Number of trusted proxy hops (`1` on Render). |
 | `GEMINI_API_KEY` | Gemini extraction and research | Optional. Server-side Google AI Studio API key. |
 | `GEMINI_MODEL` | Gemini model selection | Optional; defaults to `gemini-3.8-flash`. |
 | `GEMINI_ENABLE_SEARCH` | Search grounding | Optional; defaults to enabled when a Gemini key exists. Set to `false` to disable. Availability depends on the selected model and account. |
@@ -85,16 +90,19 @@ Only the backend needs the following optional integration variables. Keep every 
 | `EMAIL_FROM` | Sender address | Required for report email. Configure an address authorized by your SMTP provider. |
 | `REPORT_RECIPIENT_EMAIL` | Report recipient | Required; set this in the backend environment, not source code. |
 
-The migration initializes the report schedule. The application intentionally does **not** run a timer inside the web server: configure the production host’s scheduled-job facility to run the backend command daily at **04:30 UTC (10:00 Asia/Kolkata)**:
+The application intentionally does **not** run timers or Firecrawl scrapes inside the web server process (`server.js`). Firecrawl is called **only** in three places:
+
+1. **Admin "Import by URL"** (`POST /api/admin/import`, falling back to `extractEvent.js` if Firecrawl fails or returns empty).
+2. **Admin "Refresh now"** (`POST /api/admin/events/:id/refresh` on explicit click).
+3. **Daily refresh job** (at most once per 24 hours with a 22-hour `last_checked_at` dedupe, only for upcoming events within the next 14 days), triggered externally:
+   - **GitHub Actions** ([`.github/workflows/daily-refresh.yml`](./.github/workflows/daily-refresh.yml)): runs daily at **06:00 IST (00:30 UTC)** and supports manual `workflow_dispatch`. It wakes the Render backend via `/api/health`, then sends `POST /api/cron/refresh-events` (`202 Accepted`, guarded against overlapping runs).
+   - **One-shot CLI command**: `cd backend && npm run jobs:refresh` (supports `--dry-run`, `--cached`, and `--force`).
+   - **GitHub Secret setup**: In your GitHub repository go to **Settings → Secrets and variables → Actions → New repository secret**, create `CRON_SECRET`, and set the exact same value as `CRON_SECRET` in your Render backend environment variables.
+
+The existing daily maintenance command (`cd backend && npm run jobs:run`) handles only 30-day expired event cleanup and monthly email reports (it does not invoke Firecrawl):
 
 ```sh
 cd backend && npm run jobs:run
-```
-
-For a persistent Linux host with cron, the equivalent entry is:
-
-```cron
-30 4 * * * cd /path/to/the-orbit/backend && npm run jobs:run
 ```
 
 ## Community links

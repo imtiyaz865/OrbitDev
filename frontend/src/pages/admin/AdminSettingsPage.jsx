@@ -99,6 +99,15 @@ export function AdminSettingsPage() {
         </div>
         <span className={`integration-status${integrations?.gemini_configured ? ' is-ready' : ''}`}>{integrations?.gemini_configured ? 'Configured' : 'Not configured'}</span>
       </section>
+      <section className="settings-section settings-report-section" aria-labelledby="firecrawl-heading">
+        <div>
+          <h2 id="firecrawl-heading">Firecrawl extraction &amp; auto-refresh</h2>
+          <p>{integrations?.firecrawl_configured
+            ? `Primary URL extractor active${integrations.firecrawl_usage_today ? ` · Today: ${integrations.firecrawl_usage_today.calls_count} call(s) (${integrations.firecrawl_usage_today.success_count} ok, ${integrations.firecrawl_usage_today.failure_count} failed)` : ' · No calls logged today'}`
+            : 'FIRECRAWL_API_KEY is not set; URL imports fall back to HTML + Gemini extraction.'}</p>
+        </div>
+        <span className={`integration-status${integrations?.firecrawl_configured ? ' is-ready' : ''}`}>{integrations?.firecrawl_configured ? 'Configured' : 'Fallback only'}</span>
+      </section>
     </div>
   )
 }

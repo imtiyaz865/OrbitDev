@@ -48,7 +48,7 @@ test('a complete, consistent import starts verified with a classified type', () 
 test('incomplete, inconsistent or past imports are never marked verified', () => {
   for (const [label, input, analysis] of [
     ['missing time', result({ start_time: null, start_at: null }), null],
-    ['missing timezone', result({}, { missing_fields: ['timezone'] }), null],
+    ['missing start date', result({ start_date: null, start_at: null }), null],
     ['research failed', result({}, { research: { status: 'failed' } }), null],
     ['past event', result({ start_date: '2026-10-01', start_at: '2026-10-01T04:30:00.000Z' }), null],
     ['end before start', result({ end_at: '2026-11-21T03:00:00.000Z' }), null],

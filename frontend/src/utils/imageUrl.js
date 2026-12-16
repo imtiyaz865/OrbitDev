@@ -22,6 +22,15 @@ export function sizedImageUrl(value, width) {
   const src = safeImageUrl(value)
   if (!src || !Number.isFinite(width) || width <= 0) return src
   const url = new URL(src)
+  if (url.pathname.includes('/storage/v1/object/public/event-images/') && /-(?:400|800|1200)\.webp$/.test(url.pathname)) {
+    const target = width <= 450 ? '400' : width <= 850 ? '800' : '1200'
+    return `${url.origin}${url.pathname.replace(/-(?:400|800|1200)\.webp$/, `-${target}.webp`)}${url.search}`
+  }
+  if (url.pathname.includes('/storage/v1/object/public/event-banners/') && /-1200\.webp$/.test(url.pathname)) {
+    return width <= 600
+      ? `${url.origin}${url.pathname.replace(/-1200\.webp$/, '-600.webp')}${url.search}`
+      : src
+  }
   if (url.hostname !== LUMA_HOST || !url.pathname.startsWith(LUMA_PREFIX)) return src
   const rest = url.pathname.slice(LUMA_PREFIX.length)
   const slash = rest.indexOf('/')
@@ -38,4 +47,24 @@ export function sizedImageUrl(value, width) {
     return [key, value]
   })
   return `${url.origin}${LUMA_PREFIX}${resized.map(([key, value]) => (value == null ? key : `${key}=${value}`)).join(',')}${rest.slice(slash)}${url.search}`
+}
+
+export function responsiveImageSrcSet(value) {
+  const src = safeImageUrl(value)
+  if (!src) return undefined
+  const url = new URL(src)
+  if (url.pathname.includes('/storage/v1/object/public/event-images/') && /-(?:400|800|1200)\.webp$/.test(url.pathname)) {
+    const base = `${url.origin}${url.pathname.replace(/-(?:400|800|1200)\.webp$/, '')}`
+    return `${base}-400.webp${url.search} 400w, ${base}-800.webp${url.search} 800w, ${base}-1200.webp${url.search} 1200w`
+  }
+  if (url.pathname.includes('/storage/v1/object/public/event-banners/') && /-1200\.webp$/.test(url.pathname)) {
+    const w600 = `${url.origin}${url.pathname.replace(/-1200\.webp$/, '-600.webp')}${url.search}`
+    return `${w600} 600w, ${src} 1200w`
+  }
+  if (url.hostname === LUMA_HOST && url.pathname.startsWith(LUMA_PREFIX)) {
+    return [480, 800, 1200]
+      .map((w) => `${sizedImageUrl(src, w)} ${w}w`)
+      .join(', ')
+  }
+  return undefined
 }

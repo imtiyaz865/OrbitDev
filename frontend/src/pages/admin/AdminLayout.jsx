@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowUpRight, CalendarRange, LayoutDashboard, LogOut, Moon, Settings, Sun, Ticket, X } from 'lucide-react'
+import { ArrowUpRight, CalendarRange, LayoutDashboard, LogOut, Moon, Settings, Sun, Ticket, Users, X } from 'lucide-react'
 import { getSupabaseClient } from '../../services/supabase.js'
 import { useTheme } from '../../hooks/ThemeContext.jsx'
 import { ToastContainer } from 'react-toastify'
@@ -81,6 +81,7 @@ export function AdminLayout() {
         <nav className="admin-nav">
           <NavLink to="/admin" end onClick={closeMobileNav}><LayoutDashboard size={16} />Overview</NavLink>
           <NavLink to="/admin/events" onClick={closeMobileNav}><Ticket size={16} />Events</NavLink>
+          <NavLink to="/admin/communities" onClick={closeMobileNav}><Users size={16} />Communities</NavLink>
           <NavLink to="/admin/weekly-update" onClick={closeMobileNav}><CalendarRange size={16} />Weekly update</NavLink>
           <NavLink to="/admin/settings" onClick={closeMobileNav}><Settings size={16} />Settings</NavLink>
         </nav>
@@ -98,7 +99,7 @@ export function AdminLayout() {
       <div className="admin-main">
         <header className="admin-topbar">
           <button ref={mobileMenuRef} className="admin-mobile-menu" onClick={() => setMobileOpen((open) => !open)} aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="admin-navigation" aria-expanded={mobileOpen}><span /><span /></button>
-          <span className="admin-breadcrumb">{location.pathname.includes('/weekly-update') ? 'WEEKLY UPDATE' : location.pathname.includes('/events') ? 'EVENTS' : location.pathname.includes('/settings') ? 'SETTINGS' : 'OVERVIEW'}</span>
+          <span className="admin-breadcrumb">{location.pathname.includes('/weekly-update') ? 'WEEKLY UPDATE' : location.pathname.includes('/communities') ? 'COMMUNITIES' : location.pathname.includes('/events') ? 'EVENTS' : location.pathname.includes('/settings') ? 'SETTINGS' : 'OVERVIEW'}</span>
           <a className="admin-topbar-public" href="/" target="_blank" rel="noreferrer">View public site <ArrowUpRight size={14} /></a>
         </header>
         <div className="admin-content"><Outlet /></div>

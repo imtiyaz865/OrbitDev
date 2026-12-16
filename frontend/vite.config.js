@@ -1,11 +1,13 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { TZ } from './src/config/timezone.js'
 
 const STATIC_ROUTES = [
   { path: '/', changefreq: 'daily', priority: '1.0' },
   { path: '/events', changefreq: 'daily', priority: '0.9' },
   { path: '/community', changefreq: 'monthly', priority: '0.6' },
+  { path: '/communities', changefreq: 'weekly', priority: '0.7' },
 ]
 const SITEMAP_WEEKENDS = 8
 
@@ -13,10 +15,15 @@ function isoDate(date) {
   return date.toISOString().slice(0, 10)
 }
 
-/** Saturdays from this weekend onward, as YYYY-MM-DD pairs, in India time. */
+/** Saturdays from this weekend onward, as YYYY-MM-DD pairs, in Hyderabad time. */
 function upcomingWeekends(count) {
-  const india = new Date(Date.now() + 5.5 * 60 * 60 * 1000)
-  const start = new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), india.getUTCDate()))
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]))
+  const start = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)))
   const day = start.getUTCDay()
   start.setUTCDate(start.getUTCDate() + (day === 0 ? -1 : 6 - day))
   return Array.from({ length: count }, (_, index) => {
@@ -104,6 +111,8 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': process.env.VITE_API_PROXY_TARGET || 'http://localhost:4000',
       },
+      host: '0.0.0.0',
+      allowedHosts: ['.trycloudflare.com']
     },
   }
 })

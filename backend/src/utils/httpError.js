@@ -8,10 +8,16 @@ export class HttpError extends Error {
 export function sendError(response, error) {
   let status = Number.isInteger(error.status) ? error.status : 500
   if (status >= 500) console.error('Request failed:', error.message)
+  const duplicateMessage = error.constraint === 'communities_name_lower_unique_idx'
+    ? 'A community with that name already exists.'
+    : error.constraint === 'communities_slug_unique_idx'
+      ? 'A community with that URL slug already exists.'
+      : 'An event with that URL slug already exists.'
   const databaseErrors = {
     '22P02': { status: 400, message: 'An event ID or field value has an invalid format.' },
-    '23502': { status: 422, message: 'A required event field is missing.' },
-    '23505': { status: 409, message: 'An event with that URL slug already exists.' },
+    '23502': { status: 422, message: 'A required field is missing.' },
+    '23503': { status: 422, message: 'The selected community could not be found.' },
+    '23505': { status: 409, message: duplicateMessage },
     '23514': {
       status: 422,
       message: error.constraint === 'published_event_has_required_fields'

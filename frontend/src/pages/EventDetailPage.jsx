@@ -12,8 +12,9 @@ import {
 import { eventTimingStatus } from '../utils/eventStatus.js'
 import { registrationStatusInfo } from '../utils/registrationStatus.js'
 import { EventArtwork } from '../components/OrbitRings.jsx'
-import { EventImage } from '../components/EventImage.jsx'
+import { EventBanner } from '../components/EventBanner.jsx'
 import { SITE_NAME, absoluteUrl, truncate, useSeo } from '../seo/useSeo.js'
+import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
 import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 
@@ -308,7 +309,7 @@ function eventDescription(event) {
   const date = eventDateInIndia(event)
   const parts = [
     clean(event.event_type) || 'Tech event',
-    date ? `on ${formatEventDate(date, event.timezone)}` : '',
+    date ? `on ${formatEventDate(date)}` : '',
     clean(event.venue_name) ? `at ${clean(event.venue_name)}` : clean(event.city) ? `in ${clean(event.city)}` : '',
     clean(event.organizer_name) ? `hosted by ${clean(event.organizer_name)}` : '',
   ].filter(Boolean)
@@ -335,6 +336,9 @@ function useEventSeo(event, slug, loading) {
 export function EventDetailPage() {
   const { slug } = useParams()
   const pageRef = useRef(null)
+  const { transitionStage } = usePageTransition()
+  const transitionStageRef = useRef(transitionStage)
+  transitionStageRef.current = transitionStage
   const [event, setEvent] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -379,11 +383,13 @@ export function EventDetailPage() {
         return
       }
 
-      const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
-      heroTl
-        .from('.o-back', { x: -12, autoAlpha: 0, duration: 0.42, clearProps: 'transform,opacity,visibility' })
-        .from('.o-detail-heading > *', { y: 18, autoAlpha: 0, duration: 0.56, stagger: 0.07, clearProps: 'transform,opacity,visibility' }, '-=0.2')
-        .from('.o-detail-banner', { scale: 0.97, autoAlpha: 0, duration: 0.7, clearProps: 'transform,opacity,visibility' }, '-=0.45')
+      if (transitionStageRef.current === 'idle') {
+        const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
+        heroTl
+          .from('.o-back', { x: -12, autoAlpha: 0, duration: 0.42, clearProps: 'transform,opacity,visibility' })
+          .from('.o-detail-heading > *', { y: 18, autoAlpha: 0, duration: 0.56, stagger: 0.07, clearProps: 'transform,opacity,visibility' }, '-=0.2')
+          .from('.o-detail-banner', { scale: 0.97, autoAlpha: 0, duration: 0.7, clearProps: 'transform,opacity,visibility' }, '-=0.45')
+      }
 
       gsap.from('.o-detail-aside > *', {
         y: 24,
@@ -470,15 +476,18 @@ export function EventDetailPage() {
   const registration = registrationState(event, registrationUrl)
   const fee = formatFee(event)
   const title = event.name?.trim() || 'Event details'
-  const organizer = event.organizer_name?.trim()
-  const organizerWebsite = safeExternalUrl(event.organizer_website)
+  const organizer = event.community?.name?.trim() || event.organizer_name?.trim()
+  const organizerWebsite = safeExternalUrl(event.community?.website || event.organizer_website)
+  const organizerLogo = event.community?.logo_url || event.organizer_logo_url
   const originalHost = sourceUrl ? new URL(sourceUrl).hostname.replace(/^www\./, '') : ''
   const timing = eventTimingStatus(event)
   const description = event.description?.trim()
   const dateLabel = date
-    ? `${formatEventDate(date, event.timezone)}${endDate && endDate !== date ? ` – ${formatEventDate(endDate, event.timezone)}` : ''}`
+    ? `${formatEventDate(date)}${endDate && endDate !== date ? ` – ${formatEventDate(endDate)}` : ''}`
     : 'Date to be announced'
-  const timeLabel = startTime ? `${startTime}${endTime ? ` – ${endTime}` : ''} IST` : 'Time to be announced'
+  const cleanStartTime = startTime.replace(/^0/, '')
+  const cleanEndTime = endTime.replace(/^0/, '')
+  const timeLabel = cleanStartTime ? `${cleanStartTime}${cleanEndTime ? ` – ${cleanEndTime}` : ''}` : 'Time to be announced'
   const deadline = event.registration_deadline
     ? formatIndiaDate(
       eventDateTimeInIndia({ start_at: event.registration_deadline })?.date || event.registration_deadline.slice(0, 10),
@@ -493,15 +502,14 @@ export function EventDetailPage() {
         <div className="o-wrap">
           <Link to="/events" className="o-back"><ArrowLeft size={14} aria-hidden="true" /> All events</Link>
           <div className="o-detail-hero-grid">
-            <figure className={`o-detail-banner${event.banner_url ? '' : ' is-empty'}`}>
-              <EventImage
-                src={event.banner_url}
-                alt={event.banner_url ? `${title} banner` : ''}
-                width={1600}
+            <figure className={`o-detail-banner${event.banner_url || event.image_url_1200 ? '' : ' is-empty'}`}>
+              <EventBanner
+                event={event}
+                alt={event.banner_url || event.image_url_1200 ? `${title} banner` : ''}
+                sizes="(min-width: 1024px) 52vw, 100vw"
+                priority
                 adaptive
-                loading="eager"
-                fetchPriority="high"
-                fallback={<div className="o-detail-banner-fallback is-unavailable"><EventArtwork /></div>}
+                fallback={<div className="o-detail-banner-fallback is-unavailable"><EventArtwork communityName={organizer} color={event.image_color} /></div>}
               />
             </figure>
             <div className="o-detail-heading">
@@ -514,7 +522,7 @@ export function EventDetailPage() {
                 <div className="o-organizer">
                   <ImageWithFallback
                     className="o-organizer-logo"
-                    src={event.organizer_logo_url}
+                    src={organizerLogo}
                     alt=""
                     fallbackClassName="o-organizer-logo o-organizer-logo-fallback"
                     fallbackLabel={organizer.slice(0, 1).toUpperCase()}

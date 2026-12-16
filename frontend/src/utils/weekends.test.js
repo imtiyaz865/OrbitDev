@@ -36,3 +36,10 @@ test('time conversion uses the event timezone instead of the browser timezone', 
 test('time conversion rejects nonexistent local times during daylight-saving transitions', () => {
   assert.throws(() => zonedDateTimeToIso('2026-03-08', '02:30', 'America/New_York'), /does not exist/)
 })
+
+test('weekend calculation uses Hyderabad time across a UTC midnight boundary', () => {
+  // 2026-12-18 19:00 UTC is already Saturday 2026-12-19 00:30 in Asia/Kolkata.
+  const weekend = getNextWeekend(new Date('2026-12-18T19:00:00.000Z'))
+  assert.equal(localDateString(weekend.start), '2026-12-19')
+  assert.equal(localDateString(weekend.end), '2026-12-20')
+})

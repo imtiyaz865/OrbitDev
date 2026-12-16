@@ -7,13 +7,25 @@
  * as description, speakers, agenda and extraction metadata are only returned
  * by GET /api/admin/events/:id.
  */
-export const LIST_COLUMNS = [
+import { TZ } from '../config/timezone.js'
+
+export const BASE_LIST_COLUMNS = [
   'id', 'slug', 'name', 'event_type', 'status',
   'start_at', 'end_at', 'start_date', 'start_time', 'end_date', 'end_time', 'timezone',
   'attendance_mode', 'venue_name', 'address', 'city', 'online_details',
-  'organizer_name', 'registration_status', 'banner_url',
+  'organizer_name', 'community_id', 'registration_status', 'banner_url',
   'source_platform', 'source_url', 'verification_status',
   'created_at', 'updated_at', 'deleted_at',
+].join(',')
+
+export const REFRESH_LIST_COLUMNS = [
+  'needs_review', 'last_checked_at', 'last_changed_at',
+  'auto_update_enabled', 'suggested_status', 'review_reason',
+]
+
+export const LIST_COLUMNS = [
+  BASE_LIST_COLUMNS,
+  ...REFRESH_LIST_COLUMNS,
 ].join(',')
 
 export const RECOVERY_PERIOD_MS = 30 * 24 * 60 * 60 * 1000
@@ -23,6 +35,7 @@ export const SORT_OPTIONS = ['updated', 'date', 'name']
 export const SORT_DIRECTIONS = ['asc', 'desc']
 
 const MAX_SEARCH_LENGTH = 200
+const MAX_PAGE = 1000
 
 /**
  * Validates list query parameters. Unknown status, sort or direction values are
@@ -40,15 +53,21 @@ export function listParams(query = {}) {
   const search = value('search').replace(/[%_\\]/g, '').slice(0, MAX_SEARCH_LENGTH)
   const date = value('date')
   if (date && !isCalendarDate(date)) return { error: 'Date must be a valid YYYY-MM-DD calendar date.' }
-  return {
+  const needsReviewParam = value('needs_review').toLowerCase()
+  if (needsReviewParam && !['true', 'false'].includes(needsReviewParam)) {
+    return { error: 'needs_review must be true or false.' }
+  }
+  const result = {
     date,
-    page: Math.max(1, Math.floor(Number(query.page)) || 1),
+    page: Math.min(MAX_PAGE, Math.max(1, Math.floor(Number(query.page)) || 1)),
     pageSize: Math.min(100, Math.max(1, Math.floor(Number(query.page_size)) || 20)),
     status,
     search,
     sort,
     direction,
   }
+  if (needsReviewParam) result.needsReview = needsReviewParam === 'true'
+  return result
 }
 
 function isCalendarDate(value) {
@@ -59,9 +78,9 @@ function isCalendarDate(value) {
 }
 
 /**
- * PostgREST `or` filter for events on one Asia/Kolkata calendar day: events with a
- * start instant are matched by that instant within the IST day (correct even for
- * records stored in another timezone); events without one by their stored date.
+ * PostgREST `or` filter for events on one Hyderabad calendar day: events with a
+ * start instant are matched by that instant within the local day (correct even for
+ * records stored with another offset); events without one by their stored date.
  */
 export function indiaDayFilter(date) {
   const start = new Date(`${date}T00:00:00+05:30`)
@@ -69,9 +88,9 @@ export function indiaDayFilter(date) {
   return `and(start_at.gte.${start.toISOString()},start_at.lt.${end.toISOString()}),and(start_at.is.null,start_date.eq.${date})`
 }
 
-/** Today's date (YYYY-MM-DD) in Asia/Kolkata, matching how event dates are stored. */
+/** Today's date (YYYY-MM-DD) in Hyderabad (Asia/Kolkata), matching how event dates are stored. */
 export function indiaToday(now = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 }
 
 /**

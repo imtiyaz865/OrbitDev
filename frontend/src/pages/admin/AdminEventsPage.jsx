@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, RotateCcw, Search, Ticket, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, RotateCcw, Search, Ticket, Trash2, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { format, parseISO } from 'date-fns'
 import { adminApi } from '../../services/adminApi.js'
@@ -50,6 +50,7 @@ export function AdminEventsPage() {
   const [deletedCount, setDeletedCount] = useState(0)
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
+  const [needsReview, setNeedsReview] = useState(false)
   const [sort, setSort] = useState('updated')
   const [direction, setDirection] = useState(defaultDirection.updated)
   const [date, setDate] = useState('')
@@ -82,7 +83,7 @@ export function AdminEventsPage() {
     setLoading(true)
     const request = showDeleted
       ? adminApi.getDeletedEvents({ page: 1, page_size: DELETED_PAGE_SIZE, search }, { signal })
-      : adminApi.getEvents({ page, page_size: PAGE_SIZE, status, search, sort, direction, date }, { signal })
+      : adminApi.getEvents({ page, page_size: PAGE_SIZE, status, needs_review: needsReview ? 'true' : '', search, sort, direction, date }, { signal })
     request
       .then((result) => {
         if (signal.aborted) return
@@ -98,7 +99,7 @@ export function AdminEventsPage() {
       .catch((err) => { if (!isAbort(err, signal)) setError(err.message) })
       .finally(() => { if (!signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [showDeleted, page, status, search, sort, direction, date, refreshKey])
+  }, [showDeleted, page, status, needsReview, search, sort, direction, date, refreshKey])
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   // If the result set shrinks (filters, deletions), step back to the last page that exists.
@@ -176,6 +177,14 @@ export function AdminEventsPage() {
         {!showDeleted && <div className="event-filter-tabs" role="group" aria-label="Filter events">
           {filters.map((filter) => <button className={status === filter.value ? 'is-selected' : ''} key={filter.value} onClick={() => { setPage(1); setStatus(filter.value) }} aria-pressed={status === filter.value}>{filter.label}</button>)}
         </div>}
+        {!showDeleted && <button
+          className={`event-review-toggle${needsReview ? ' is-selected' : ''}`}
+          type="button"
+          onClick={() => { setPage(1); setNeedsReview((value) => !value) }}
+          aria-pressed={needsReview}
+        >
+          <AlertTriangle size={14} aria-hidden="true" /> Needs review
+        </button>}
         <button className={`event-trash-toggle${showDeleted ? ' is-selected' : ''}`} type="button" onClick={() => { setPage(1); setShowDeleted((visible) => !visible) }} aria-pressed={showDeleted}>
           <Trash2 size={14} /> Recently Deleted <span>{deletedCount}</span>
         </button>
@@ -188,7 +197,7 @@ export function AdminEventsPage() {
           </select>
           <div className={`event-date-filter${date ? ' is-active' : ''}`}>
             <CalendarDays size={15} aria-hidden="true" />
-            <input type="date" value={date} onChange={(event) => changeDate(event.target.value)} aria-label="Show events on date (Asia/Kolkata)" />
+            <input type="date" value={date} onChange={(event) => changeDate(event.target.value)} aria-label="Show events on date" />
             {date && <button type="button" onClick={() => changeDate('')} aria-label="Clear date filter"><X size={14} /></button>}
           </div>
         </>}
@@ -213,7 +222,17 @@ export function AdminEventsPage() {
         ) : (
           <article className="event-library-row" key={event.id}>
             <EventImage className="library-event-image" src={event.banner_url} width={120} fallback={<span className="library-event-image library-event-image-empty"><Ticket size={16} /></span>} />
-            <div className="library-event-title"><Link to={`/admin/events/${event.id}/edit`}>{event.name}</Link><small>{event.event_type || event.source_platform || 'Event'}</small></div>
+            <div className="library-event-title">
+              <Link to={`/admin/events/${event.id}/edit`}>{event.name}</Link>
+              <small>
+                {event.event_type || event.source_platform || 'Event'}
+                {event.needs_review && (
+                  <span className="admin-status status-needs_review library-review-badge" title={event.review_reason || 'Flagged for review'}>
+                    <AlertTriangle size={10} aria-hidden="true" /> Needs review
+                  </span>
+                )}
+              </small>
+            </div>
             <span className="library-event-date">{displayDate(event.start_date)}{event.start_time && <small>{formatEventTimeInIndia(event)}</small>}</span>
             <span className="library-event-organizer">{event.organizer_name || 'Not specified'}</span>
             <Status status={event.status} />
@@ -224,7 +243,7 @@ export function AdminEventsPage() {
           </article>
         ))}
         {loading && <div className="admin-list-message">Loading events…</div>}
-        {!loading && !error && visibleEvents.length === 0 && <div className="admin-list-message">{showDeleted ? 'Recently Deleted is empty.' : search || status || date ? 'No events match these filters.' : 'No events yet.'}</div>}
+        {!loading && !error && visibleEvents.length === 0 && <div className="admin-list-message">{showDeleted ? 'Recently Deleted is empty.' : search || status || date || needsReview ? 'No events match these filters.' : 'No events yet.'}</div>}
       </div>
       {!showDeleted && total > 0 && (
         <nav className="admin-pagination" aria-label="Event pages">

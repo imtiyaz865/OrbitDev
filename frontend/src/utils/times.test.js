@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { eventDateInIndia, eventTimeInIndia, format12HourTime, parseTimeInput } from './times.js'
+import { eventDateInIndia, eventDateTimeInIndia, eventTimeInIndia, format12HourTime, formatEventTimeInIndia, parseTimeInput } from './times.js'
 
 test('12-hour input parsing and formatting handles morning, noon, evening, and midnight', () => {
   for (const [input, stored, output] of [
@@ -35,4 +35,12 @@ test('events without timestamps retain their stored local date and time', () => 
   const event = { start_date: '2026-10-24', start_time: '18:45:00', timezone: 'Asia/Kolkata' }
   assert.equal(eventDateInIndia(event), '2026-10-24')
   assert.equal(eventTimeInIndia(event), '18:45')
+})
+
+test('sample event stored as 2026-12-19T03:30:00Z displays as 9:00 AM on site and 09:00 AM in editor', () => {
+  const event = { start_at: '2026-12-19T03:30:00Z' }
+  const editorParts = eventDateTimeInIndia(event, 'start')
+  assert.deepEqual(editorParts, { date: '2026-12-19', time: '09:00' })
+  assert.equal(format12HourTime(editorParts.time), '09:00 AM')
+  assert.equal(formatEventTimeInIndia(event).replace(/^0/, ''), '9:00 AM')
 })

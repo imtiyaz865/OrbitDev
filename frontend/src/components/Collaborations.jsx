@@ -1,54 +1,48 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { validExternalUrl } from '../data/communityLinks.js'
 import {
   COLLABORATIONS_FALLBACK_URL,
-  associationLabel,
   collaborations,
   formatCollaborationDate,
   sortCollaborations,
 } from '../data/collaborations.js'
 import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
-const reportedMissing = new Set()
-
-function reportMissingBanner(item) {
-  if (!import.meta.env.DEV || reportedMissing.has(item.id)) return
-  reportedMissing.add(item.id)
-  console.warn(`[collaborations] Missing banner for "${item.title}". Expected file: public${item.banner}`)
-}
-
 /**
- * The original event banner, or a consistent branded panel when the file is
- * missing. The panel sits underneath the image, so nothing flashes while the
- * banner loads, and it is never presented as an event poster.
+ * Renders the collaboration tile image when provided via `item.image`, or a
+ * clean dark gradient + concentric orbit-ring art background until an image
+ * link is dropped into collaborations.js.
  */
-export function CollaborationBanner({ item, eager = false }) {
-  const [failed, setFailed] = useState(!item.banner)
+export function CollaborationBanner({ item }) {
+  const imageSrc = item.image || item.banner || null
+  const [failed, setFailed] = useState(!imageSrc)
+  const partnerName = item.partners?.[0]
+  const altText = partnerName ? `${item.title} — ${partnerName}` : item.title
+
+  useEffect(() => {
+    setFailed(!imageSrc)
+  }, [imageSrc])
 
   return (
-    <div className="o-collab-media">
-      <div className="o-collab-fallback" aria-hidden="true">
-        <svg viewBox="0 0 100 100" focusable="false">
-          <circle cx="50" cy="50" r="46" className="o-collab-fallback-orbit" />
-          <circle cx="50" cy="50" r="28" className="o-collab-fallback-orbit is-dashed" />
-          <circle cx="82.5" cy="17.5" r="2.6" className="o-collab-fallback-body" />
+    <div className={`o-collab-media${failed ? ' is-placeholder' : ''}`}>
+      <div className="o-collab-orbit-art" aria-hidden="true">
+        <svg viewBox="0 0 220 220" focusable="false">
+          <circle cx="156" cy="56" r="102" className="o-collab-ring" />
+          <circle cx="156" cy="56" r="68" className="o-collab-ring is-dashed" />
+          <circle cx="156" cy="56" r="34" className="o-collab-ring" />
+          <circle cx="98" cy="92" r="4.5" className="o-collab-planet" />
+          <circle cx="192" cy="114" r="3" className="o-collab-planet is-soft" />
         </svg>
-        <span className="o-collab-fallback-mark">The Orbit ×</span>
-        <span className="o-collab-fallback-name">{item.partners[0]}</span>
       </div>
-      {!failed && (
+      {!failed && imageSrc && (
         <img
-          src={item.banner}
-          alt=""
-          width="1600"
-          height="900"
-          loading={eager ? 'eager' : 'lazy'}
+          src={imageSrc}
+          alt={altText}
+          loading="lazy"
+          referrerPolicy="no-referrer"
           decoding="async"
-          onError={() => {
-            reportMissingBanner(item)
-            setFailed(true)
-          }}
+          onError={() => setFailed(true)}
         />
       )}
     </div>
@@ -58,69 +52,126 @@ export function CollaborationBanner({ item, eager = false }) {
 export function CollaborationCard({ item, featured = false }) {
   const announcement = validExternalUrl(item.announcementUrl)
   const href = announcement || COLLABORATIONS_FALLBACK_URL
-  const linkText = announcement ? 'View announcement' : 'The Orbit on LinkedIn'
-  const date = formatCollaborationDate(item)
+  const date = item.dateLabel || formatCollaborationDate(item)
   const titleId = `collab-${item.id}`
+  const partnerName = item.partners?.[0] || 'Community Partner'
 
   return (
-    <article className={`o-collab${featured ? ' is-featured' : ''}`} aria-labelledby={titleId}>
-      <a
-        className="o-collab-link"
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-labelledby={titleId}
-        aria-describedby={`${titleId}-cta`}
-      >
+    <article
+      className={`o-collab${featured ? ' is-featured' : ''}${item.groupedEvents ? ' is-grouped' : ''}`}
+      aria-labelledby={titleId}
+    >
+      <div className="o-collab-link">
         <CollaborationBanner item={item} />
+        <div className="o-collab-scrim" aria-hidden="true" />
         <div className="o-collab-body">
-          <p className="o-collab-meta">
-            <span className={`o-collab-type is-${item.association}`}>{associationLabel(item)}</span>
-            <span>{date || 'Date not listed'}</span>
-          </p>
-          <h3 id={titleId} className="o-collab-title">{item.title}</h3>
-          <p className="o-collab-partners">
-            <span>{item.partnerLabel}</span> {item.partners.join(', ')}
-          </p>
-          {item.supportingPartners?.length > 0 && (
-            <p className="o-collab-partners is-secondary">
-              <span>Also with</span> {item.supportingPartners.join(', ')}
-            </p>
-          )}
-          <p className="o-collab-desc">{item.description}</p>
-          <p className="o-collab-foot" id={`${titleId}-cta`}>
-            <span>{linkText}<span className="o-sr-only"> (opens in a new tab)</span></span>
-            <ArrowUpRight className="o-collab-arrow" size={16} strokeWidth={1.5} aria-hidden="true" />
-          </p>
+          <div className="o-collab-top">
+            <span className="o-collab-partner-pill">{partnerName}</span>
+            <span className="o-collab-date">{date || 'Date TBC'}</span>
+          </div>
+
+          <div className="o-collab-bottom">
+            <div className="o-collab-title-row">
+              <h3 id={titleId} className="o-collab-title">{item.title}</h3>
+              <a
+                className="o-collab-post-link"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`View post for ${item.title}`}
+              >
+                <span>View post</span>
+                <ArrowUpRight className="o-collab-arrow" size={15} strokeWidth={1.7} aria-hidden="true" />
+              </a>
+            </div>
+
+            {item.groupedEvents && (
+              <ul className="o-collab-events" aria-label={`${item.title} collaborations`}>
+                {item.groupedEvents.map((event) => (
+                  <li key={event.id} className="o-collab-event-row">
+                    {event.announcementUrl ? (
+                      <a
+                        className="o-collab-event-link"
+                        href={event.announcementUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span className="o-collab-event-name">{event.title}</span>
+                        <span className="o-collab-event-date">{event.date}</span>
+                      </a>
+                    ) : (
+                      <>
+                        <span className="o-collab-event-name">{event.title}</span>
+                        <span className="o-collab-event-date">{event.date}</span>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
-      </a>
+      </div>
     </article>
   )
 }
 
+function groupCollaborations(items) {
+  const sorted = sortCollaborations(items)
+  const reactItems = sorted.filter((item) => !item.featured && item.partners?.[0] === 'React Hyderabad')
+  if (reactItems.length <= 1) return sorted
+
+  let insertedReactGroup = false
+  const grouped = []
+  for (const item of sorted) {
+    if (!item.featured && item.partners?.[0] === 'React Hyderabad') {
+      if (!insertedReactGroup) {
+        insertedReactGroup = true
+        grouped.push({
+          id: 'react-hyderabad',
+          title: 'React Hyderabad',
+          partners: ['React Hyderabad'],
+          dateLabel: '4 Collaborations',
+          image: reactItems.find((entry) => entry.image)?.image || null,
+          announcementUrl: reactItems.find((entry) => validExternalUrl(entry.announcementUrl))?.announcementUrl || null,
+          groupedEvents: reactItems.map((entry) => ({
+            id: entry.id,
+            title: entry.title,
+            date: formatCollaborationDate(entry) || 'Date TBC',
+            announcementUrl: validExternalUrl(entry.announcementUrl),
+          })),
+        })
+      }
+      continue
+    }
+    grouped.push(item)
+  }
+  return grouped
+}
+
 export function CollaborationsSection({ items = collaborations }) {
   const sectionRef = useRef(null)
-  const sorted = sortCollaborations(items)
+  const sorted = groupCollaborations(items)
 
   useGSAP(() => {
     if (sorted.length === 0) return undefined
     return runWithMotion(({ motion }) => {
       if (!motion) return
 
-      gsap.from('.o-section-head > *', {
-        y: 24,
-        autoAlpha: 0,
-        duration: 0.7,
-        stagger: 0.1,
-        clearProps: 'transform,opacity,visibility',
+      gsap.from('.o-collab-head > *', {
+        y: 20,
+        opacity: 0,
+        duration: 0.65,
+        stagger: 0.09,
+        clearProps: 'transform,opacity',
         scrollTrigger: {
-          trigger: '.o-section-head',
+          trigger: '.o-collab-head',
           start: 'top 88%',
           once: true,
         },
       })
 
-      ScrollTrigger.batch('.o-collab-grid > li', {
+      ScrollTrigger.batch('.o-collab-bento > li', {
         start: 'top 88%',
         once: true,
         onEnter: (batch) => {
@@ -140,23 +191,35 @@ export function CollaborationsSection({ items = collaborations }) {
   if (sorted.length === 0) return null
 
   return (
-    <section ref={sectionRef} className="tone-dark o-section o-collabs" id="collaborations" aria-labelledby="collaborations-title">
+    <section
+      ref={sectionRef}
+      className="orb-band orb-band-collabs"
+      id="collaborations"
+      aria-labelledby="collaborations-title"
+    >
       <div className="o-wrap">
-        <header className="o-section-head">
-          <div>
-            <p className="o-label">Collaborations</p>
-            <h2 id="collaborations-title" className="o-h2 o-h2-lg">
-              Better things happen <em>together.</em>
-            </h2>
-          </div>
-          <p className="o-section-head-copy">
-            The Orbit works alongside Hyderabad’s technology communities to bring builders, ideas and
-            opportunities closer together.
+        <header className="orb-editorial-head o-collab-head">
+          <p className="orb-eyebrow is-accent">Collaborations</p>
+          <h2 id="collaborations-title" className="orb-editorial-h2">
+            Better Things Happen <em>Together.</em>
+          </h2>
+          <p className="orb-editorial-sub">
+            Partnering with Hyderabad’s active developer and student communities.
           </p>
         </header>
-        <ul className="o-collab-grid">
+
+        <ul className="o-collab-bento">
           {sorted.map((item) => (
-            <li key={item.id} className={item.featured ? 'is-featured' : undefined}>
+            <li
+              key={item.id}
+              className={
+                item.featured
+                  ? 'is-featured'
+                  : item.groupedEvents
+                    ? 'is-grouped'
+                    : undefined
+              }
+            >
               <CollaborationCard item={item} featured={Boolean(item.featured)} />
             </li>
           ))}

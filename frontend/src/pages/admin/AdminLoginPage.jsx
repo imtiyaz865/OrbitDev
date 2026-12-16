@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { getSupabaseClient } from "../../services/supabase.js";
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 import "../../styles/admin.css";
 import { useSeo } from '../../seo/useSeo.js';
 import { gsap, runWithMotion, useGSAP } from '../../utils/gsap.js';
@@ -34,10 +36,27 @@ export function AdminLoginPage() {
     setError("");
     setBusy(true);
     try {
-      const { data, error: signInError } =
-        await getSupabaseClient().auth.signInWithPassword({ email, password });
-      if (signInError) throw signInError;
-      if (!data.session) throw new Error("Sign-in did not create a session.");
+      const response = await fetch(`${API_BASE_URL}/auth/login`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email, password }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error?.message || "Unable to sign in.");
+      }
+      const session = payload.data?.session;
+      if (!session?.access_token || !session?.refresh_token) {
+        throw new Error("Sign-in did not create a session.");
+      }
+      const { error: sessionError } = await getSupabaseClient().auth.setSession({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+      });
+      if (sessionError) throw sessionError;
       navigate("/admin", { replace: true });
     } catch (err) {
       setError(err.message || "Unable to sign in.");

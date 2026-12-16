@@ -1,7 +1,14 @@
-import { Router } from 'express'
+import express, { Router } from 'express'
 import { z } from 'zod'
+import { TZ } from '../config/timezone.js'
 import { requireOwner } from '../middleware/requireOwner.js'
 import { extractEventFromUrl } from '../services/extractEvent.js'
+import { extractEventWithFallback } from '../services/firecrawlService.js'
+import {
+  LOCKABLE_FIELDS,
+  parseManuallyEditedFields,
+  refreshSingleEvent,
+} from '../services/eventRefreshService.js'
 import { createEventWorkbook } from '../services/eventWorkbook.js'
 import { eventSchema, prepareEventUpdate } from '../services/eventValidation.js'
 import { recordUntitledImport } from '../services/failedImport.js'
@@ -9,8 +16,29 @@ import { emailConfiguration, fetchAllEvents, sendImmediateEventReport } from '..
 import { geminiConfiguration } from '../services/geminiResearch.js'
 import { getSupabase } from '../services/supabase.js'
 import { duplicateMessage, findDuplicateEvents } from '../services/duplicateDetection.js'
+import { matchCommunity } from '../services/communityMatching.js'
+import {
+  EVENT_IMAGE_COLUMNS,
+  MAX_MANUAL_UPLOAD_BYTES,
+  applyEventImageResult,
+  clearEventImageMetadata,
+  ingestEventBanner,
+  ingestEventBannerBuffer,
+  isHostedEventImagesUrl,
+} from '../services/eventImageService.js'
+import { invalidatePublicCache } from '../services/publicCache.js'
+import {
+  communitySchema,
+  communityUpdateSchema,
+  listExistingCommunitySlugsAndNames,
+  slugifyCommunityName,
+  syncEventCommunityLink,
+  uniqueCommunitySlug,
+  uploadCommunityLogo,
+} from '../services/communityService.js'
 import { sendError } from '../utils/httpError.js'
 import {
+  BASE_LIST_COLUMNS,
   LIST_COLUMNS,
   RECOVERY_PERIOD_MS,
   indiaDayFilter,
@@ -21,15 +49,109 @@ import {
 
 export const adminRouter = Router()
 adminRouter.use(requireOwner)
+adminRouter.use((request, response, next) => {
+  response.setHeader('Cache-Control', 'private, no-store')
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {
+    response.on('finish', () => {
+      if (response.statusCode >= 200 && response.statusCode < 400) {
+        invalidatePublicCache()
+      }
+    })
+  }
+  next()
+})
 adminRouter.param('id', (request, response, next, id) => {
   if (!z.string().uuid().safeParse(id).success) {
-    return response.status(400).json({ error: { message: 'Event ID must be a valid UUID.' } })
+    const entity = request.path.startsWith('/communities/') ? 'Community ID' : 'Event ID'
+    return response.status(400).json({ error: { message: `${entity} must be a valid UUID.` } })
   }
   return next()
 })
 
 function duplicateConflict(response, duplicates) {
   return response.status(409).json({ error: { message: duplicateMessage(duplicates), code: 'duplicate_event', duplicates } })
+}
+
+const REFRESH_TRACKING_COLUMNS = [
+  'last_checked_at',
+  'last_changed_at',
+  'refresh_fail_count',
+  'needs_review',
+  'manually_edited_fields',
+  'auto_update_enabled',
+  'suggested_status',
+  'review_reason',
+]
+
+function isMissingImageColumnError(error) {
+  return error?.code === '42703' || /column .* does not exist/i.test(error?.message || '')
+}
+
+function stripImageMetadataColumns(row) {
+  const copy = { ...row }
+  for (const col of [...EVENT_IMAGE_COLUMNS, ...REFRESH_TRACKING_COLUMNS]) delete copy[col]
+  return copy
+}
+
+function normalizeTrackableValue(field, value) {
+  if (value === undefined || value === null || value === '') return null
+  if (field === 'start_time' || field === 'end_time') {
+    const match = String(value).match(/^(\d{2}:\d{2})/)
+    return match ? match[1] : String(value).trim()
+  }
+  if (typeof value === 'string') return value.trim()
+  return value
+}
+
+async function insertEventWithColumnFallback(supabase, fields) {
+  let result = await supabase.from('events').insert(fields).select().single()
+  if (result.error && isMissingImageColumnError(result.error)) {
+    result = await supabase.from('events').insert(stripImageMetadataColumns(fields)).select().single()
+  }
+  return result
+}
+
+async function updateEventWithColumnFallback(supabase, id, updates) {
+  let result = await supabase
+    .from('events')
+    .update(updates)
+    .eq('id', id)
+    .is('deleted_at', null)
+    .select()
+    .maybeSingle()
+  if (result.error && isMissingImageColumnError(result.error)) {
+    result = await supabase
+      .from('events')
+      .update(stripImageMetadataColumns(updates))
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .maybeSingle()
+  }
+  return result
+}
+
+async function hostExternalBannerIfNeeded(supabase, target, { clearOnFailure = true, slugHint } = {}) {
+  const candidateUrl = target?.banner_url
+  if (!candidateUrl) {
+    clearEventImageMetadata(target)
+    return
+  }
+  if (isHostedEventImagesUrl(candidateUrl) && target.image_url_400) return
+  if (/^http:\/\/127\.0\.0\.1:/.test(process.env.SUPABASE_URL || '')) return
+  try {
+    const hosted = await ingestEventBanner(supabase, candidateUrl, {
+      slugHint: slugHint || target.slug || target.name || 'event',
+    })
+    applyEventImageResult(target, hosted, { originalUrl: candidateUrl })
+  } catch (error) {
+    console.warn('Could not mirror external event banner to storage:', error.message)
+    if (clearOnFailure) {
+      if (!target.original_banner_url) target.original_banner_url = candidateUrl
+      target.banner_url = null
+      clearEventImageMetadata(target)
+    }
+  }
 }
 
 adminRouter.post('/import', async (request, response) => {
@@ -54,7 +176,28 @@ adminRouter.post('/import', async (request, response) => {
       return response.status(404).json({ error: { message: 'No existing event uses this source URL.' } })
     }
 
-    const result = await extractEventFromUrl(parsed.data.url)
+    const result = await extractEventWithFallback(parsed.data.url, {
+      fallbackExtract: extractEventFromUrl,
+      supabase,
+    })
+    if (result.fields?.banner_url && !/^http:\/\/127\.0\.0\.1:/.test(process.env.SUPABASE_URL || '')) {
+      const extractedBanner = result.fields.banner_url
+      try {
+        const hosted = await ingestEventBanner(supabase, extractedBanner, {
+          slugHint: result.fields.slug || result.fields.name || 'event',
+        })
+        applyEventImageResult(result.fields, hosted, { originalUrl: extractedBanner })
+      } catch (error) {
+        console.warn('Could not ingest imported banner image:', error.message)
+        result.fields.original_banner_url = result.fields.original_banner_url || extractedBanner
+        result.fields.banner_url = null
+        clearEventImageMetadata(result.fields)
+        result.warnings = [
+          ...(result.warnings || []),
+          { field: 'banner_url', message: 'The event banner could not be fetched; the event can still be saved and will use the fallback artwork.' },
+        ]
+      }
+    }
     if (!result.fields.name?.trim()) {
       result.failed_import_saved = true
       result.missing_fields = await recordUntitledImport(supabase, {
@@ -73,7 +216,25 @@ adminRouter.post('/import', async (request, response) => {
     }
     // `duplicate` keeps its original meaning (same source page, the record "update existing"
     // refreshes); `duplicates` lists every match, including the same event under another URL.
-    return response.json({ data: { ...result, duplicate: duplicates.find(({ match }) => match === 'source_url') || null, duplicates } })
+    let communityMatch = null
+    try {
+      const { data: communities, error: commError } = await supabase
+        .from('communities')
+        .select('id,name,slug,website')
+      if (!commError && Array.isArray(communities) && communities.length > 0) {
+        communityMatch = matchCommunity({ ...result.fields, source_url: parsed.data.url }, communities)
+      }
+    } catch (error) {
+      console.warn('Community auto-matching failed:', error.message)
+    }
+    return response.json({
+      data: {
+        ...result,
+        duplicate: duplicates.find(({ match }) => match === 'source_url') || null,
+        duplicates,
+        community_match: communityMatch,
+      },
+    })
   } catch (error) {
     return sendError(response, error)
   }
@@ -134,13 +295,14 @@ adminRouter.get('/events', async (request, response) => {
   try {
     const params = listParams(request.query)
     if (params.error) return response.status(400).json({ error: { message: params.error } })
-    const { page, pageSize, status, search, sort, direction, date } = params
+    const { page, pageSize, status, search, sort, direction, date, needsReview } = params
     const from = (page - 1) * pageSize
     const to = from + pageSize - 1
     const supabase = getSupabase()
     const base = (columns, options) => {
       let query = supabase.from('events').select(columns, options).is('deleted_at', null)
       if (status) query = query.eq('status', status)
+      if (typeof needsReview === 'boolean') query = query.eq('needs_review', needsReview)
       if (search) query = query.ilike('name', `%${search}%`)
       if (date) query = query.or(indiaDayFilter(date))
       return query
@@ -149,35 +311,49 @@ adminRouter.get('/events', async (request, response) => {
     // With a single-day filter there is nothing to split into upcoming/past, so the
     // plain ordering below applies (by time of day for the date sort).
     if (sort === 'date' && direction === 'asc' && !date) {
-      // "Upcoming first": events from today (IST) onwards, soonest first; then past
+      // "Upcoming first": events from today onwards in Hyderabad, soonest first; then past
       // events, most recent first; then events without a date. Paged across both groups.
       const today = indiaToday()
-      const upcoming = () => base(LIST_COLUMNS).gte('start_date', today)
-      const past = () => base(LIST_COLUMNS).or(`start_date.lt.${today},start_date.is.null`)
-      const [upcomingCount, pastCount] = await Promise.all([
-        base('id', { count: 'exact', head: true }).gte('start_date', today),
-        base('id', { count: 'exact', head: true }).or(`start_date.lt.${today},start_date.is.null`),
-      ])
-      for (const result of [upcomingCount, pastCount]) if (result.error) throw result.error
-      const ranges = splitRange(from, to, upcomingCount.count || 0)
-      const [upcomingRows, pastRows] = await Promise.all([
-        ranges.upcoming
-          ? upcoming().order('start_date', { ascending: true }).order('start_time', { ascending: true, nullsFirst: false }).order('id').range(...ranges.upcoming)
-          : { data: [] },
-        ranges.past
-          ? past().order('start_date', { ascending: false, nullsFirst: false }).order('start_time', { ascending: false, nullsFirst: false }).order('id').range(...ranges.past)
-          : { data: [] },
-      ])
-      for (const result of [upcomingRows, pastRows]) if (result.error) throw result.error
-      const total = (upcomingCount.count || 0) + (pastCount.count || 0)
-      return response.json({ data: { events: [...(upcomingRows.data || []), ...(pastRows.data || [])], total, page, page_size: pageSize } })
+      const runSplitQuery = async (cols) => {
+        const upcoming = () => base(cols).gte('start_date', today)
+        const past = () => base(cols).or(`start_date.lt.${today},start_date.is.null`)
+        const [upcomingCount, pastCount] = await Promise.all([
+          base('id', { count: 'exact', head: true }).gte('start_date', today),
+          base('id', { count: 'exact', head: true }).or(`start_date.lt.${today},start_date.is.null`),
+        ])
+        for (const result of [upcomingCount, pastCount]) if (result.error) return { error: result.error }
+        const ranges = splitRange(from, to, upcomingCount.count || 0)
+        const [upcomingRows, pastRows] = await Promise.all([
+          ranges.upcoming
+            ? upcoming().order('start_date', { ascending: true }).order('start_time', { ascending: true, nullsFirst: false }).order('id').range(...ranges.upcoming)
+            : { data: [] },
+          ranges.past
+            ? past().order('start_date', { ascending: false, nullsFirst: false }).order('start_time', { ascending: false, nullsFirst: false }).order('id').range(...ranges.past)
+            : { data: [] },
+        ])
+        for (const result of [upcomingRows, pastRows]) if (result.error) return { error: result.error }
+        const total = (upcomingCount.count || 0) + (pastCount.count || 0)
+        return { data: { events: [...(upcomingRows.data || []), ...(pastRows.data || [])], total, page, page_size: pageSize } }
+      }
+      let splitResult = await runSplitQuery(LIST_COLUMNS)
+      if (splitResult.error && isMissingImageColumnError(splitResult.error)) {
+        splitResult = await runSplitQuery(BASE_LIST_COLUMNS)
+      }
+      if (splitResult.error) throw splitResult.error
+      return response.json({ data: splitResult.data })
     }
 
     const sortColumns = { updated: 'updated_at', date: 'start_date', name: 'name' }
-    let listQuery = base(LIST_COLUMNS, { count: 'exact' })
-      .order(sortColumns[sort], { ascending: direction === 'asc', nullsFirst: false })
-    if (sort === 'date') listQuery = listQuery.order('start_time', { ascending: direction === 'asc', nullsFirst: false })
-    const { data, error, count } = await listQuery.order('id').range(from, to)
+    const runListQuery = (cols) => {
+      let listQuery = base(cols, { count: 'exact' })
+        .order(sortColumns[sort], { ascending: direction === 'asc', nullsFirst: false })
+      if (sort === 'date') listQuery = listQuery.order('start_time', { ascending: direction === 'asc', nullsFirst: false })
+      return listQuery.order('id').range(from, to)
+    }
+    let { data, error, count } = await runListQuery(LIST_COLUMNS)
+    if (error && isMissingImageColumnError(error)) {
+      ;({ data, error, count } = await runListQuery(BASE_LIST_COLUMNS))
+    }
     if (error) throw error
     return response.json({ data: { events: data || [], total: count || 0, page, page_size: pageSize } })
   } catch (error) {
@@ -220,7 +396,7 @@ adminRouter.post('/events', async (request, response) => {
     const parsed = eventSchema.safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ error: { message: `Review the event fields: ${parsed.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; ')}` } })
     const fields = { ...parsed.data, status: 'draft', created_by: request.owner.id }
-    if (!fields.timezone && fields.extraction_status !== 'extracted') fields.timezone = 'Asia/Kolkata'
+    if (!fields.timezone) fields.timezone = TZ
     if (fields.start_date && fields.start_time && fields.timezone) delete fields.start_at
     if (fields.end_date && fields.end_time && fields.timezone) delete fields.end_at
     const prepared = prepareEventUpdate({}, fields)
@@ -232,8 +408,12 @@ adminRouter.post('/events', async (request, response) => {
       const duplicates = await findDuplicateEvents(supabase, fields)
       if (duplicates.length) return duplicateConflict(response, duplicates)
     }
-    const { data, error } = await supabase.from('events').insert(fields).select().single()
+    await hostExternalBannerIfNeeded(supabase, fields)
+    const { data, error } = await insertEventWithColumnFallback(supabase, fields)
     if (error) throw error
+    if (Object.hasOwn(fields, 'community_id') && data?.id) {
+      await syncEventCommunityLink(supabase, data.id, data.community_id || null)
+    }
     return response.status(201).json({ data })
   } catch (error) {
     return sendError(response, error)
@@ -245,8 +425,12 @@ adminRouter.patch('/events/:id', async (request, response) => {
     const parsed = eventSchema.partial().safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ error: { message: `Review the event fields: ${parsed.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; ')}` } })
     const updates = { ...parsed.data }
+    const unlockFields = Array.isArray(updates.unlock_fields) ? updates.unlock_fields : []
+    delete updates.unlock_fields
     delete updates.status
-    if (!Object.keys(updates).length) return response.status(400).json({ error: { message: 'Provide at least one event field to update.' } })
+    if (!Object.keys(updates).length && !unlockFields.length) {
+      return response.status(400).json({ error: { message: 'Provide at least one event field to update.' } })
+    }
     const supabase = getSupabase()
     const { data: current, error: readError } = await supabase.from('events').select('*')
       .eq('id', request.params.id).is('deleted_at', null).maybeSingle()
@@ -254,13 +438,126 @@ adminRouter.patch('/events/:id', async (request, response) => {
     if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
     const prepared = prepareEventUpdate(current, updates)
     if (prepared.error) return response.status(422).json({ error: { message: prepared.error } })
+
+    const manualSet = Object.hasOwn(updates, 'manually_edited_fields')
+      ? parseManuallyEditedFields(updates.manually_edited_fields)
+      : parseManuallyEditedFields(current.manually_edited_fields)
+    for (const unlocked of unlockFields) {
+      manualSet.delete(unlocked)
+    }
+    for (const field of LOCKABLE_FIELDS) {
+      if (!Object.hasOwn(updates, field)) continue
+      const prevVal = normalizeTrackableValue(field, current[field])
+      const nextVal = normalizeTrackableValue(field, updates[field])
+      if (prevVal !== nextVal) {
+        manualSet.add(field)
+      }
+    }
+    if (unlockFields.length > 0 || Object.hasOwn(updates, 'manually_edited_fields') || manualSet.size > 0) {
+      prepared.updates.manually_edited_fields = [...manualSet]
+    }
+    if (Object.hasOwn(prepared.updates, 'banner_url')) {
+      if (!prepared.updates.banner_url) {
+        clearEventImageMetadata(prepared.updates)
+      } else if (prepared.updates.banner_url !== current.banner_url || !current.image_url_400) {
+        await hostExternalBannerIfNeeded(supabase, prepared.updates, {
+          slugHint: prepared.updates.slug || current.slug || current.name || current.id,
+        })
+      }
+    }
+    const { data, error } = await updateEventWithColumnFallback(supabase, request.params.id, {
+      ...prepared.updates,
+      updated_at: new Date().toISOString(),
+    })
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Event not found.' } })
+    if (Object.hasOwn(updates, 'community_id')) {
+      await syncEventCommunityLink(supabase, data.id, data.community_id || null)
+    }
+    return response.json({ data })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.get('/events/:id/changes', async (request, response) => {
+  try {
+    const supabase = getSupabase()
     const { data, error } = await supabase
+      .from('event_changes')
+      .select('id,event_id,field,old_value,new_value,source,created_at')
+      .eq('event_id', request.params.id)
+      .order('created_at', { ascending: false })
+      .limit(30)
+    if (error) {
+      if (error.code === '42P01' || /relation .* does not exist/i.test(error.message || '')) {
+        return response.json({ data: { changes: [] } })
+      }
+      throw error
+    }
+    return response.json({ data: { changes: data || [] } })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.post('/events/:id/refresh', async (request, response) => {
+  try {
+    const supabase = getSupabase()
+    const { data: current, error: readError } = await supabase
       .from('events')
-      .update({ ...prepared.updates, updated_at: new Date().toISOString() })
+      .select('*')
       .eq('id', request.params.id)
       .is('deleted_at', null)
-      .select()
       .maybeSingle()
+    if (readError) throw readError
+    if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
+    if (!current.source_url?.trim()) {
+      return response.status(400).json({ error: { message: 'Add a source URL to this event before refreshing.' } })
+    }
+    const result = await refreshSingleEvent(supabase, current, { now: new Date() })
+    return response.json({ data: result })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.post('/events/:id/banner/refetch', async (request, response) => {
+  try {
+    const schema = z.object({
+      url: z.string().url().max(2048).optional(),
+    })
+    const parsed = schema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Provide a valid public HTTP or HTTPS image URL.' } })
+    }
+
+    const supabase = getSupabase()
+    const { data: current, error: readError } = await supabase
+      .from('events')
+      .select('*')
+      .eq('id', request.params.id)
+      .is('deleted_at', null)
+      .maybeSingle()
+    if (readError) throw readError
+    if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
+
+    const sourceUrl = parsed.data.url || current.original_banner_url || current.banner_url
+    if (!sourceUrl) {
+      return response.status(400).json({ error: { message: 'No source or banner URL is saved for this event yet.' } })
+    }
+
+    const hosted = await ingestEventBanner(supabase, sourceUrl, {
+      slugHint: current.slug || current.name || current.id,
+    })
+    const updates = applyEventImageResult(
+      { updated_at: new Date().toISOString() },
+      hosted,
+      { originalUrl: parsed.data.url || current.original_banner_url || sourceUrl },
+    )
+    if (parsed.data.url) updates.original_banner_url = parsed.data.url
+
+    const { data, error } = await updateEventWithColumnFallback(supabase, request.params.id, updates)
     if (error) throw error
     if (!data) return response.status(404).json({ error: { message: 'Event not found.' } })
     return response.json({ data })
@@ -268,6 +565,38 @@ adminRouter.patch('/events/:id', async (request, response) => {
     return sendError(response, error)
   }
 })
+
+adminRouter.post(
+  '/events/:id/banner/upload',
+  express.raw({ type: () => true, limit: MAX_MANUAL_UPLOAD_BYTES }),
+  async (request, response) => {
+    try {
+      const supabase = getSupabase()
+      const { data: current, error: readError } = await supabase
+        .from('events')
+        .select('*')
+        .eq('id', request.params.id)
+        .is('deleted_at', null)
+        .maybeSingle()
+      if (readError) throw readError
+      if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
+
+      const hosted = await ingestEventBannerBuffer(supabase, request.body, {
+        slugHint: current.slug || current.name || current.id,
+      })
+      const updates = applyEventImageResult(
+        { updated_at: new Date().toISOString() },
+        hosted,
+      )
+      const { data, error } = await updateEventWithColumnFallback(supabase, request.params.id, updates)
+      if (error) throw error
+      if (!data) return response.status(404).json({ error: { message: 'Event not found.' } })
+      return response.json({ data })
+    } catch (error) {
+      return sendError(response, error)
+    }
+  },
+)
 
 async function setEventStatus(request, response, status) {
   try {
@@ -386,6 +715,17 @@ adminRouter.get('/settings/integrations', async (_request, response) => {
       try { return emailConfiguration() } catch { return null }
     })()
     const gemini = geminiConfiguration()
+    let firecrawlUsageToday = null
+    try {
+      const { data: usageRow } = await supabase
+        .from('firecrawl_usage_daily')
+        .select('usage_date,calls_count,success_count,failure_count')
+        .eq('usage_date', indiaToday())
+        .maybeSingle()
+      firecrawlUsageToday = usageRow || null
+    } catch {
+      firecrawlUsageToday = null
+    }
     return response.json({ data: {
       email_configured: Boolean(email),
       report_recipient: email?.recipient || null,
@@ -394,6 +734,8 @@ adminRouter.get('/settings/integrations', async (_request, response) => {
       gemini_configured: gemini.configured,
       gemini_model: gemini.configured ? gemini.model : null,
       search_grounding_enabled: gemini.searchGrounding,
+      firecrawl_configured: Boolean(process.env.FIRECRAWL_API_KEY?.trim()),
+      firecrawl_usage_today: firecrawlUsageToday,
     } })
   } catch (error) {
     return sendError(response, error)
@@ -404,6 +746,163 @@ adminRouter.post('/reports/send', async (_request, response) => {
   try {
     const data = await sendImmediateEventReport({ supabase: getSupabase() })
     return response.json({ data })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+function isCommunityIncomplete(community) {
+  return !community?.website?.trim() || !community?.logo_url?.trim()
+}
+
+adminRouter.get('/communities', async (request, response) => {
+  try {
+    const search = typeof request.query.search === 'string'
+      ? request.query.search.trim().replace(/[%_\\]/g, '').slice(0, 200).toLowerCase()
+      : ''
+    const filter = typeof request.query.filter === 'string' ? request.query.filter.trim().toLowerCase() : 'all'
+    if (!['all', 'incomplete', 'complete'].includes(filter)) {
+      return response.status(400).json({ error: { message: 'Filter must be all, incomplete, or complete.' } })
+    }
+    const page = Math.min(1000, Math.max(1, Math.floor(Number(request.query.page)) || 1))
+    const pageSize = Math.min(500, Math.max(1, Math.floor(Number(request.query.page_size)) || 100))
+
+    const { data, error } = await getSupabase()
+      .from('communities')
+      .select('id,name,slug,website,logo_url,created_at,updated_at')
+      .order('name', { ascending: true })
+    if (error) throw error
+
+    const allRows = data || []
+    const counts = {
+      total: allRows.length,
+      incomplete: allRows.filter(isCommunityIncomplete).length,
+      complete: allRows.filter((row) => !isCommunityIncomplete(row)).length,
+    }
+
+    let filtered = allRows
+    if (search) {
+      filtered = filtered.filter((row) => (
+        row.name?.toLowerCase().includes(search)
+        || row.slug?.toLowerCase().includes(search)
+        || row.website?.toLowerCase().includes(search)
+      ))
+    }
+    if (filter === 'incomplete') filtered = filtered.filter(isCommunityIncomplete)
+    else if (filter === 'complete') filtered = filtered.filter((row) => !isCommunityIncomplete(row))
+
+    const total = filtered.length
+    const from = (page - 1) * pageSize
+    const communities = filtered.slice(from, from + pageSize)
+    return response.json({ data: { communities, total, page, page_size: pageSize, counts } })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.post('/communities/logo', express.json({ limit: '1mb' }), async (request, response) => {
+  try {
+    const schema = z.object({
+      data_url: z.string().min(1),
+      name_hint: z.string().max(160).optional(),
+    })
+    const parsed = schema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Provide a compressed WebP image to upload.' } })
+    }
+    const logoUrl = await uploadCommunityLogo(getSupabase(), {
+      dataUrl: parsed.data.data_url,
+      nameHint: parsed.data.name_hint || 'community',
+    })
+    return response.status(201).json({ data: { logo_url: logoUrl } })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.post('/communities', async (request, response) => {
+  try {
+    const parsed = communitySchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((issue) => issue.message).join(' ') } })
+    }
+    const supabase = getSupabase()
+    const { slugs, names } = await listExistingCommunitySlugsAndNames(supabase)
+    if (names.has(parsed.data.name.trim().toLowerCase())) {
+      return response.status(409).json({ error: { message: 'A community with that name already exists.' } })
+    }
+    const now = new Date().toISOString()
+    const payload = {
+      name: parsed.data.name.trim(),
+      slug: uniqueCommunitySlug(parsed.data.name, slugs),
+      website: parsed.data.website ?? null,
+      logo_url: parsed.data.logo_url ?? null,
+      updated_at: now,
+    }
+    const { data, error } = await supabase.from('communities').insert(payload).select().single()
+    if (error) throw error
+    return response.status(201).json({ data })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.patch('/communities/:id', async (request, response) => {
+  try {
+    const parsed = communityUpdateSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((issue) => issue.message).join(' ') } })
+    }
+    const supabase = getSupabase()
+    const { data: current, error: readError } = await supabase
+      .from('communities')
+      .select('id,name,slug,website,logo_url')
+      .eq('id', request.params.id)
+      .maybeSingle()
+    if (readError) throw readError
+    if (!current) return response.status(404).json({ error: { message: 'Community not found.' } })
+
+    const updates = { updated_at: new Date().toISOString() }
+    if (Object.hasOwn(parsed.data, 'name')) {
+      const nextName = parsed.data.name.trim()
+      const { slugs, names } = await listExistingCommunitySlugsAndNames(supabase, { excludeId: current.id })
+      if (names.has(nextName.toLowerCase())) {
+        return response.status(409).json({ error: { message: 'A community with that name already exists.' } })
+      }
+      updates.name = nextName
+      if (!current.slug || current.slug === slugifyCommunityName(current.name)) {
+        updates.slug = uniqueCommunitySlug(nextName, slugs)
+      }
+    }
+    if (Object.hasOwn(parsed.data, 'website')) updates.website = parsed.data.website ?? null
+    if (Object.hasOwn(parsed.data, 'logo_url')) updates.logo_url = parsed.data.logo_url ?? null
+
+    const { data, error } = await supabase
+      .from('communities')
+      .update(updates)
+      .eq('id', request.params.id)
+      .select()
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Community not found.' } })
+    return response.json({ data })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.delete('/communities/:id', async (request, response) => {
+  try {
+    const supabase = getSupabase()
+    const { data, error } = await supabase
+      .from('communities')
+      .delete()
+      .eq('id', request.params.id)
+      .select('id')
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Community not found.' } })
+    return response.json({ data: { deleted: true, id: data.id } })
   } catch (error) {
     return sendError(response, error)
   }

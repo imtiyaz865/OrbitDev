@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import nodemailer from 'nodemailer'
+import { TZ } from '../config/timezone.js'
 import { createEventWorkbook } from './eventWorkbook.js'
 
 const pageSize = 500
 
 export function getClosedReportPeriod(date = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Kolkata',
+    timeZone: TZ,
     year: 'numeric',
     month: '2-digit',
   }).formatToParts(date).map(({ type, value }) => [type, value]))

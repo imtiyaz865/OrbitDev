@@ -61,6 +61,7 @@ function eventPayload(fields, extraction, sourceUrl) {
   })
   return {
     ...fields,
+    community_id: fields.community_id || extraction.community_match?.community_id || null,
     name,
     slug: slugify(name) || `event-${Date.now()}`,
     source_url: fields.source_url || sourceUrl,
@@ -177,13 +178,12 @@ export function AdminDashboardPage() {
     const candidate = extraction.duplicate
       ? { ...extraction.duplicate, ...extracted, ...corrected }
       : correctedFields
-    const unresolvedRequired = (extraction.missing_fields || []).filter((field) => ['start_date', 'start_time', 'timezone'].includes(field))
+    const unresolvedRequired = (extraction.missing_fields || []).filter((field) => ['start_date', 'start_time'].includes(field))
     const missing = [...new Set([
       ...missingRequirements(candidate),
       ...unresolvedRequired.map((field) => ({
         start_date: 'Event date needs review',
         start_time: 'Start time needs review',
-        timezone: 'Confirm the date and time in Asia/Kolkata',
       })[field]),
     ])]
     if (missing.length) {
@@ -408,7 +408,6 @@ export function AdminDashboardPage() {
             <label className="admin-field">End date <span className="optional-label">Optional</span><input type="date" value={values.end_date} onChange={(event) => setValues({ ...values, end_date: event.target.value })} /></label>
             <label className="admin-field">End time <span className="optional-label">Optional</span><TimeField value={values.end_time} onChange={(value) => setValues({ ...values, end_time: value })} onValidationChange={(invalid) => setInvalidTimes((current) => current.end_time === invalid ? current : { ...current, end_time: invalid })} resetKey={timeInputGeneration} /></label>
           </div>
-          {correction.missing_fields?.includes('timezone') && <p className="correction-timezone-note">Times use Asia/Kolkata. Review the displayed date and time before publishing.</p>}
           {correction.warnings?.length > 0 && <ul className="correction-warnings">{correction.warnings.map(({ field, message }) => <li key={field}>{message}</li>)}</ul>}
           <button className="admin-primary-button" type="submit" disabled={Boolean(stage)}>{stage ? <LoaderCircle className="spin" size={15} /> : <ArrowUpRight size={15} />}{stage ? 'Publishing…' : 'Complete & publish'}</button>
         </form>}

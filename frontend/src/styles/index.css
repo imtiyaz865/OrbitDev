@@ -1,5 +1,23 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: 'Fraunces Fallback';
+  src: local('Georgia'), local('Times New Roman');
+  size-adjust: 103%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Fallback';
+  src: local('Consolas'), local('Courier New');
+  size-adjust: 95%;
+  ascent-override: 98%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
 :root {
   font-family: var(--font-body);
   color: #F5F7FA;
@@ -52,6 +70,8 @@
   --font-display: 'Manrope', 'Inter', 'Helvetica Neue', Arial, sans-serif;
   --font-body: 'Manrope', 'Inter', 'Helvetica Neue', Arial, sans-serif;
   --font-metadata: 'DM Mono', monospace;
+  --font-editorial: 'Fraunces', 'Fraunces Fallback', Georgia, serif;
+  --font-mono-ui: 'JetBrains Mono', 'JetBrains Mono Fallback', 'DM Mono', monospace;
   --mono: var(--font-metadata);
   --space-1: 4px;
   --space-2: 8px;

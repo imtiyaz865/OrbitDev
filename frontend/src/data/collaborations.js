@@ -19,6 +19,8 @@
  * - banner           Original event banner from the announcement, stored in
  *                    /public/images/collaborations/. Missing files fall back to a
  *                    branded panel automatically, so never substitute a stock image.
+ * - image            External partner/event image URL for the bento tile (optional).
+ *                    When null, the tile renders a clean gradient + orbit-ring art.
  * - announcementUrl  Link to the original LinkedIn announcement. `null` until the
  *                    exact post URL is added; the card then links to The Orbit's
  *                    LinkedIn posts instead.
@@ -48,7 +50,8 @@ export const collaborations = [
     endDate: null,
     description: 'GDG Hyderabad’s annual developer festival. The Orbit took part as an official community partner.',
     banner: `${BANNER_DIR}/devfest-hyderabad-2026.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/devfest-hyderabad-2026.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7520144341328101376',
     featured: true,
   },
   {
@@ -61,7 +64,8 @@ export const collaborations = [
     endDate: null,
     description: 'AWS Student Community Days in Hyderabad, hosted by the AWS Student Builder Group at MECS and supported by The Orbit as a community partner.',
     banner: `${BANNER_DIR}/aws-student-community-days-2026.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/aws-student-community-days-2026.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7511397695874564096',
   },
   {
     id: 'tech-horizon-2',
@@ -73,7 +77,8 @@ export const collaborations = [
     endDate: '2026-10-10',
     description: 'A two-day technology event by IEEE SMC GNI, with The Orbit as a community partner.',
     banner: `${BANNER_DIR}/tech-horizon-2.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/tech-horizon-2.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7503877189466193920',
   },
   {
     id: 'ai-product-builder-workshop',
@@ -85,7 +90,8 @@ export const collaborations = [
     endDate: null,
     description: 'A workshop for people building AI products, run together with three Hyderabad communities.',
     banner: `${BANNER_DIR}/ai-product-builder-workshop.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/ai-product-builder-workshop.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7521092365772668929',
   },
   {
     id: 'agentic-hour',
@@ -99,7 +105,8 @@ export const collaborations = [
     endDate: null,
     description: 'The eighth React Hyderabad meetup, centred on agentic AI.',
     banner: `${BANNER_DIR}/agentic-hour.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/agentic-hour.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7489569440041402368',
   },
   {
     id: 'elastic-user-group-workshop',
@@ -112,7 +119,8 @@ export const collaborations = [
     endDate: null,
     description: 'A community workshop run jointly by React Hyderabad and Elastic User Group Hyderabad.',
     banner: `${BANNER_DIR}/elastic-user-group-workshop.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/elastic-user-group-workshop.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7496127446170140674',
   },
   {
     id: 'hyderabad-pgdays-2026',
@@ -125,7 +133,8 @@ export const collaborations = [
     endDate: null,
     description: 'Hyderabad’s PostgreSQL community conference, where The Orbit supported a community booth with React Hyderabad.',
     banner: `${BANNER_DIR}/hyderabad-pgdays-2026.webp`,
-    announcementUrl: null,
+    image: `${BANNER_DIR}/hyderabad-pgdays-2026.webp`,
+    announcementUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7490634461118660608',
   },
 ]
 

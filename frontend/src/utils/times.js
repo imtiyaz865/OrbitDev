@@ -1,6 +1,7 @@
+import { TZ } from '../config/timezone.js'
 import { zonedDateTimeToIso } from './weekends.js'
 
-export const INDIA_TIME_ZONE = 'Asia/Kolkata'
+export const INDIA_TIME_ZONE = TZ
 
 export function parseTimeInput(value) {
   if (typeof value !== 'string') return ''

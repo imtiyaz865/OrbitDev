@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { communityLinks, validExternalUrl } from '../data/communityLinks.js'
+import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
 import { useSeo } from '../seo/useSeo.js'
 import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
@@ -15,7 +16,7 @@ const steps = [
   {
     index: '01',
     title: 'Find an event',
-    body: 'Open the weekend guide to see the tech events happening across Hyderabad, with times in IST, venues and organisers listed.',
+    body: 'Open the weekend guide to see the tech events happening across Hyderabad, with event times, venues and organisers listed.',
     action: { to: '/events', label: 'Browse events' },
   },
   {
@@ -56,6 +57,8 @@ function Channel({ channel }) {
 
 export function CommunityPage() {
   const pageRef = useRef(null)
+  const { skipInitialPageMotion } = usePageTransition()
+  const enteredViaTransitionRef = useRef(skipInitialPageMotion)
   useSeo({
     title: 'Hyderabad tech community · The Orbit',
     description: 'Connect with Hyderabad’s tech community. Find developer meetups, startup events, design sessions and hackathons, and follow The Orbit for weekly updates.',
@@ -66,11 +69,13 @@ export function CommunityPage() {
     return runWithMotion(({ motion }) => {
       if (!motion) return
 
-      const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
-      heroTl
-        .from('.o-page-hero .o-label', { y: 14, autoAlpha: 0, duration: 0.48, clearProps: 'transform,opacity,visibility' })
-        .from('.o-page-hero .o-h1', { y: 24, autoAlpha: 0, duration: 0.64, clearProps: 'transform,opacity,visibility' }, '-=0.28')
-        .from('.o-page-hero .o-lead', { y: 18, autoAlpha: 0, duration: 0.56, clearProps: 'transform,opacity,visibility' }, '-=0.36')
+      if (!enteredViaTransitionRef.current) {
+        const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
+        heroTl
+          .from('.o-page-hero .o-label', { y: 14, autoAlpha: 0, duration: 0.48, clearProps: 'transform,opacity,visibility' })
+          .from('.o-page-hero .o-h1', { y: 24, autoAlpha: 0, duration: 0.64, clearProps: 'transform,opacity,visibility' }, '-=0.28')
+          .from('.o-page-hero .o-lead', { y: 18, autoAlpha: 0, duration: 0.56, clearProps: 'transform,opacity,visibility' }, '-=0.36')
+      }
 
       gsap.from('.o-split-aside > *', {
         y: 20,

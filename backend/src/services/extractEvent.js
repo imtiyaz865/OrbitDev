@@ -1,4 +1,5 @@
 import { load } from 'cheerio'
+import { TZ } from '../config/timezone.js'
 import { pageText, researchedEventFields, researchEventDetails } from './geminiResearch.js'
 import { safeFetchPage } from './safeFetch.js'
 import { normalizeEventType } from './eventType.js'
@@ -7,7 +8,7 @@ import { registrationStatusFromPage } from './registrationStatus.js'
 
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null
 const defaultGeminiModel = 'gemini-3.8-flash'
-const eventTimezone = 'Asia/Kolkata'
+const eventTimezone = TZ
 
 function safeGeminiError(error) {
   let apiError = {}
@@ -36,7 +37,7 @@ function safeGeminiError(error) {
   }
 }
 
-function publicUrl(value, baseUrl) {
+export function publicUrl(value, baseUrl) {
   if (!value) return null
   try {
     const url = new URL(value, baseUrl)
@@ -110,18 +111,22 @@ function toEventTimezone(date, time, sourceTimezone) {
   return instant ? { ...instantParts(instant), startAt: instant } : null
 }
 
-function parseEventDate(value, sourceTimezone) {
+export function parseEventDate(value, sourceTimezone) {
   if (typeof value !== 'string') return { date: null, time: null, startAt: null }
-  const normalized = value.trim()
-  const iso = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/i)
+  const normalized = value.trim().replace(/\s*\(?\s*IST\s*\)?$/i, '').trim()
+  const iso = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:(Z|[+-]\d{2}:?\d{2})|\s*(AM|PM))?)?$/i)
   if (iso) {
-    const [, yearText, monthText, dayText, hourText, minuteText, secondText, , offset] = iso
+    const [, yearText, monthText, dayText, hourText, minuteText, secondText, , offset, meridiem] = iso
     const year = Number(yearText)
     const month = Number(monthText)
     const day = Number(dayText)
-    const hour = hourText == null ? null : Number(hourText)
+    let hour = hourText == null ? null : Number(hourText)
     const minute = minuteText == null ? null : Number(minuteText)
     const second = secondText == null ? 0 : Number(secondText)
+    if (meridiem && hour != null) {
+      if (hour < 1 || hour > 12) return { date: null, time: null, startAt: null }
+      hour = hour % 12 + (meridiem.toUpperCase() === 'PM' ? 12 : 0)
+    }
     if (!validDate(year, month, day) || (hour != null && (hour > 23 || minute > 59 || second > 59))) {
       return { date: null, time: null, startAt: null }
     }
@@ -132,7 +137,7 @@ function parseEventDate(value, sourceTimezone) {
       }
     }
     const sourceDate = `${yearText}-${monthText}-${dayText}`
-    const sourceTime = hourText == null ? null : `${hourText}:${minuteText}`
+    const sourceTime = hour == null ? null : `${String(hour).padStart(2, '0')}:${minuteText}`
     const timestamp = hourText != null && offset
       ? Date.parse(normalized.replace(' ', 'T'))
       : Number.NaN
@@ -192,7 +197,7 @@ function validTimezone(value) {
   }
 }
 
-function platformFromUrl(value) {
+export function platformFromUrl(value) {
   const host = new URL(value).hostname.replace(/^www\./, '').toLowerCase()
   if (host === 'lu.ma' || host.endsWith('.lu.ma')) return 'Luma'
   if (host === 'meetup.com' || host.endsWith('.meetup.com')) return 'Meetup'
@@ -234,10 +239,7 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   )
   const start = parseEventDate(startValue, sourceTimezone)
   const end = parseEventDate(endValue, sourceTimezone)
-  // A start time with an explicit UTC offset is an exact instant, so converting it to
-  // Asia/Kolkata is unambiguous even when the page names no timezone.
-  const exactStartInstant = Boolean(start.startAt) && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(String(startValue || '').trim())
-  const timezoneResolved = sourceTimezone ? sourceTimezone === eventTimezone : exactStartInstant
+  // Source dates without an offset or explicit source timezone are assumed to be in Hyderabad local time.
   const timezone = eventTimezone
   const banner = text(image) || getMeta($, ['og:image', 'twitter:image'])
   const performers = Array.isArray(jsonLd?.performer) ? jsonLd.performer : jsonLd?.performer ? [jsonLd.performer] : []
@@ -268,7 +270,6 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
     !start.time && 'start_time',
     !end.date && 'end_date',
     !end.time && 'end_time',
-    !timezoneResolved && 'timezone',
     !description && 'description',
     !registrationUrl && 'registration_url',
     !banner && 'banner_url',
@@ -333,8 +334,6 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   })
   if (!end.date) warnings.push({ field: 'end_date', message: endValue ? 'The event end date on the page could not be parsed; enter it manually.' : 'No event end date was found on the page.' })
   if (!end.time) warnings.push({ field: 'end_time', message: end.date ? 'No event end time was found; enter it manually if known.' : 'No event end time was found on the page.' })
-  if (!sourceTimezone && !exactStartInstant) warnings.push({ field: 'timezone', message: 'No source timezone was found. The event is set to Asia/Kolkata by default; confirm its date and time against the source before publishing.' })
-  else if (sourceTimezone !== eventTimezone) warnings.push({ field: 'timezone', message: `The source time in ${sourceTimezone} was converted to Asia/Kolkata. Confirm the converted event date and time.` })
   return {
     fields,
     // Evidence for decisions taken in finalizeImport; removed before the result leaves the server.
@@ -347,9 +346,7 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
       ...(sourceEventType ? { event_type: { method: 'source_metadata', source_url: finalUrl } } : {}),
       timezone: sourceTimezone
         ? { method: 'source_metadata', source_url: finalUrl }
-        : exactStartInstant
-          ? { method: 'source_offset', source_url: finalUrl }
-          : { method: 'default', timezone: eventTimezone },
+        : { method: 'default', timezone: eventTimezone },
     },
     missing_fields: missingFields,
     warnings,
@@ -358,7 +355,7 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   }
 }
 
-function validLocalDateTime(date, time, timezone) {
+export function validLocalDateTime(date, time, timezone) {
   if (!date || !time || !timezone) return null
   try {
     const [year, month, day] = date.split('-').map(Number)
@@ -407,7 +404,7 @@ function mergeResearchResult(extraction, research, sourceUrl, finalUrl) {
   const provenance = {}
   const warnings = [...extraction.warnings]
   const missing = new Set(extraction.missing_fields)
-  const requiredFields = new Set(['start_date', 'start_time', 'timezone'])
+  const requiredFields = new Set(['start_date', 'start_time'])
 
   // Event type and registration status are decided in finalizeImport, weighing the
   // model's reading against page labels and metadata, so they are not merged here.
@@ -442,9 +439,7 @@ function mergeResearchResult(extraction, research, sourceUrl, finalUrl) {
       research.fields[field] = normalized
     }
     if (field === 'timezone') {
-      const timezone = validTimezone(value)
-      if (!timezone) continue
-      research.fields[field] = timezone
+      continue
     }
     if (fields[field] != null && fields[field] !== '' && JSON.stringify(fields[field]) !== JSON.stringify(value)) {
       warnings.push({

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import { after, before, test } from 'node:test'
 import { once } from 'node:events'
@@ -39,6 +40,8 @@ const events = new Map([
   [eventIds.databaseTime, { id: eventIds.databaseTime, slug: 'database-time', name: 'Database time event', start_date: '2026-10-17', start_time: '09:30:00', start_at: '2026-10-17T04:00:00.000Z', timezone: 'Asia/Kolkata', status: 'draft', deleted_at: null }],
   ['11111111-1111-4111-8111-111111111111', { id: '11111111-1111-4111-8111-111111111111', slug: 'soft-deleteable-event', name: 'A published listing', start_date: '2026-10-17', timezone: 'Asia/Kolkata', status: 'published', deleted_at: null }],
 ])
+const communities = new Map()
+const eventCommunities = new Set()
 
 function respond(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json' })
@@ -89,6 +92,60 @@ before(async () => {
         return respond(response, 200, true)
       }
       return respond(response, 404, { message: 'Unknown RPC' })
+    }
+    if (url.pathname === '/rest/v1/communities') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      const slug = url.searchParams.get('slug')?.replace(/^eq\./, '')
+      if (request.method === 'POST') {
+        const payload = await requestBody(request)
+        const row = { id: randomUUID(), created_at: new Date().toISOString(), ...payload }
+        communities.set(row.id, row)
+        return respond(response, 201, row)
+      }
+      if (request.method === 'PATCH') {
+        const row = communities.get(id)
+        if (!row) return respond(response, 404, { code: 'PGRST116', message: 'Not found' })
+        Object.assign(row, await requestBody(request))
+        return respond(response, 200, row)
+      }
+      if (request.method === 'DELETE') {
+        const row = communities.get(id)
+        if (!row) return respond(response, 404, { code: 'PGRST116', message: 'Not found' })
+        communities.delete(id)
+        for (const event of events.values()) if (event.community_id === id) event.community_id = null
+        return respond(response, 200, row)
+      }
+      let rows = [...communities.values()]
+      if (id?.startsWith('neq.')) rows = rows.filter((row) => row.id !== id.slice(4))
+      else if (id?.startsWith('in.(')) {
+        const ids = id.slice(4, -1).split(',')
+        rows = rows.filter((row) => ids.includes(row.id))
+      } else if (id) rows = rows.filter((row) => row.id === id)
+      if (slug) rows = rows.filter((row) => row.slug === slug)
+      rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+      if (request.headers.accept?.includes('vnd.pgrst.object+json')) {
+        return rows[0] ? respond(response, 200, rows[0]) : respond(response, 406, { code: 'PGRST116', message: 'Not found' })
+      }
+      return respond(response, 200, rows)
+    }
+    if (url.pathname === '/rest/v1/event_communities') {
+      const eventId = url.searchParams.get('event_id')?.replace(/^eq\./, '')
+      if (request.method === 'DELETE') {
+        for (const key of [...eventCommunities]) {
+          if (key.startsWith(`${eventId}:`)) eventCommunities.delete(key)
+        }
+        return respond(response, 200, [])
+      }
+      if (request.method === 'POST') {
+        const payload = await requestBody(request)
+        eventCommunities.add(`${payload.event_id}:${payload.community_id}`)
+        return respond(response, 201, payload)
+      }
+      return respond(response, 200, [])
+    }
+    if (url.pathname === '/rest/v1/event_changes') {
+      const eventId = url.searchParams.get('event_id')?.replace(/^eq\./, '')
+      return respond(response, 200, eventId ? [] : [])
     }
     if (url.pathname !== '/rest/v1/events') return respond(response, 404, { message: 'Not found' })
 
@@ -146,6 +203,9 @@ before(async () => {
     }
     const nameSearch = url.searchParams.get('name')?.match(/^ilike\.[*%](.*)[*%]$/)
     if (nameSearch) matchingEvents = matchingEvents.filter((event) => String(event.name || '').toLowerCase().includes(nameSearch[1].toLowerCase()))
+    const needsReviewFilter = url.searchParams.get('needs_review')?.replace(/^eq\./, '')
+    if (needsReviewFilter === 'true') matchingEvents = matchingEvents.filter((event) => event.needs_review === true)
+    else if (needsReviewFilter === 'false') matchingEvents = matchingEvents.filter((event) => event.needs_review === false)
 
     // PostgREST-style ordering: "col.asc|desc[.nullsfirst|.nullslast]" entries, comma separated.
     const orderKeys = (url.searchParams.get('order') || '').split(',').filter(Boolean).map((entry) => {
@@ -323,16 +383,17 @@ test('event extraction reads common metadata and human-readable date/time format
   assert.equal(result.fields.timezone, 'Asia/Kolkata')
 })
 
-test('event extraction interprets an offset-free local time in the India default timezone', () => {
+test('event extraction interprets an offset-free local time in the India default timezone without warnings', () => {
   const result = parseEventHtml('<time itemprop="startDate" datetime="2026-10-17T09:30">October 17</time>', 'https://example.org/event')
   assert.equal(result.fields.start_date, '2026-10-17')
   assert.equal(result.fields.start_time, '09:30')
   assert.equal(result.fields.start_at, '2026-10-17T04:00:00.000Z')
   assert.equal(result.fields.timezone, 'Asia/Kolkata')
-  assert.ok(result.warnings.some(({ field }) => field === 'timezone'))
+  assert.equal(result.missing_fields.includes('timezone'), false)
+  assert.equal(result.warnings.some(({ field }) => field === 'timezone'), false)
 })
 
-test('event extraction converts an explicitly non-India source timezone without losing local date boundaries', () => {
+test('event extraction converts an explicitly non-India source timezone silently without losing local date boundaries', () => {
   const html = `<script type="application/ld+json">{"@type":"Event","name":"Late source event",
     "startDate":"2026-10-17T23:30","endDate":"2026-10-18T01:00",
     "eventSchedule":{"scheduleTimezone":"America/New_York"}}</script>`
@@ -344,8 +405,8 @@ test('event extraction converts an explicitly non-India source timezone without 
   assert.equal(result.fields.end_time, '10:30')
   assert.equal(result.fields.end_at, '2026-10-18T05:00:00.000Z')
   assert.equal(result.fields.timezone, 'Asia/Kolkata')
-  assert.ok(result.warnings.some(({ field }) => field === 'timezone' && /converted/.test(result.warnings.find((warning) => warning.field === field).message)))
-  assert.ok(result.missing_fields.includes('timezone'))
+  assert.equal(result.warnings.some(({ field }) => field === 'timezone'), false)
+  assert.equal(result.missing_fields.includes('timezone'), false)
 })
 
 test('event extraction flags an ambiguous daylight-saving source time for manual review', () => {
@@ -356,7 +417,7 @@ test('event extraction flags an ambiguous daylight-saving source time for manual
   assert.equal(result.fields.start_time, null)
   assert.equal(result.fields.start_at, null)
   assert.ok(result.missing_fields.includes('start_time'))
-  assert.ok(result.missing_fields.includes('timezone'))
+  assert.equal(result.missing_fields.includes('timezone'), false)
   assert.ok(result.warnings.some(({ field, message }) => field === 'start_time' && /unambiguously/.test(message)))
 })
 
@@ -380,9 +441,9 @@ test('metadata extraction leaves absent event data unknown', () => {
   assert.equal(result.fields.timezone, 'Asia/Kolkata')
   assert.equal(result.fields.registration_amount, null)
   assert.ok(result.missing_fields.includes('start_date'))
-  assert.ok(result.missing_fields.includes('timezone'))
+  assert.equal(result.missing_fields.includes('timezone'), false)
   assert.ok(result.warnings.some(({ field }) => field === 'start_date'))
-  assert.ok(result.warnings.some(({ field }) => field === 'timezone'))
+  assert.equal(result.warnings.some(({ field }) => field === 'timezone'), false)
 })
 
 test('event extraction warns on malformed and ambiguous dates without inventing values', () => {
@@ -462,7 +523,7 @@ test('owner can create a draft and publish it using the verified access token', 
   assert.equal(privateResponse.status, 404)
 })
 
-test('imported drafts do not receive a guessed fallback timezone and invalid overnight ranges are rejected', async () => {
+test('imported drafts default to Hyderabad time and invalid overnight ranges are rejected', async () => {
   const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json' }
   const imported = await fetch(`${baseUrl}/api/admin/events`, {
     method: 'POST',
@@ -478,8 +539,8 @@ test('imported drafts do not receive a guessed fallback timezone and invalid ove
   })
   assert.equal(imported.status, 201)
   const importedEvent = (await imported.json()).data
-  assert.equal(importedEvent.timezone ?? null, null)
-  assert.equal(importedEvent.start_at, null)
+  assert.equal(importedEvent.timezone, 'Asia/Kolkata')
+  assert.equal(importedEvent.start_at, '2026-10-17T18:00:00.000Z')
   assert.equal(importedEvent.end_at ?? null, null)
 
   const invalidRange = await fetch(`${baseUrl}/api/admin/events`, {
@@ -915,13 +976,13 @@ test('duplicate detection: two different events with similar titles can both be 
 })
 
 test('duplicate detection: publishing a second live copy needs confirmation; editing and publishing others is unaffected', async () => {
-  const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json' }
+  const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.11' }
   const liveId = '60000000-0000-4000-8000-000000000005'
   const copyId = '60000000-0000-4000-8000-000000000006'
   events.set(liveId, { id: liveId, slug: 'devfest', name: 'DevFest Hyderabad 2026', status: 'published', start_date: '2026-12-20', start_time: '09:00', timezone: 'Asia/Kolkata', deleted_at: null })
   events.set(copyId, { id: copyId, slug: 'devfest-copy', name: 'DevFest Hyderabad 2026', status: 'draft', start_date: '2026-12-20', start_time: '09:00', start_at: '2026-12-20T03:30:00.000Z', timezone: 'Asia/Kolkata', registration_status: 'InStock', deleted_at: null })
   try {
-    const refused = await fetch(`${baseUrl}/api/admin/events/${copyId}/publish`, { method: 'POST', headers: { Authorization: 'Bearer owner-token' } })
+    const refused = await fetch(`${baseUrl}/api/admin/events/${copyId}/publish`, { method: 'POST', headers: { Authorization: 'Bearer owner-token', 'X-Forwarded-For': '198.51.100.11' } })
     assert.equal(refused.status, 409)
     assert.equal((await refused.json()).error.duplicates[0].id, liveId)
     assert.equal(events.get(copyId).status, 'draft')
@@ -941,7 +1002,7 @@ test('duplicate detection: publishing a second live copy needs confirmation; edi
 })
 
 test('registration status is stored separately from publishing and served publicly', async () => {
-  const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json' }
+  const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.12' }
   const id = '60000000-0000-4000-8000-000000000007'
   events.set(id, { id, slug: 'closed-but-live', name: 'Closed but live', status: 'published', start_date: '2026-12-26', timezone: 'Asia/Kolkata', registration_status: 'open', deleted_at: null })
   try {
@@ -957,5 +1018,166 @@ test('registration status is stored separately from publishing and served public
     assert.equal(publicEvent.registration_status, 'closed')
   } finally {
     events.delete(id)
+  }
+})
+
+test('communities CRUD enforces uniqueness, validates URLs, generates slugs, and serves public listing', async () => {
+  const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.13' }
+  const created = await fetch(`${baseUrl}/api/admin/communities`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ name: 'AWS Student Builder Group', website: '', logo_url: '' }),
+  })
+  assert.equal(created.status, 201)
+  const community = (await created.json()).data
+  assert.equal(community.slug, 'aws-student-builder-group')
+  assert.equal(community.website, null)
+  assert.equal(community.logo_url, null)
+
+  try {
+    const duplicate = await fetch(`${baseUrl}/api/admin/communities`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'aws student builder group' }),
+    })
+    assert.equal(duplicate.status, 409)
+
+    const invalidUrl = await fetch(`${baseUrl}/api/admin/communities`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Bad URL Community', website: 'ftp://example.com' }),
+    })
+    assert.equal(invalidUrl.status, 400)
+
+    const incompleteList = await (await fetch(`${baseUrl}/api/admin/communities?filter=incomplete`, { headers })).json()
+    assert.equal(incompleteList.data.counts.incomplete, 1)
+    assert.equal(incompleteList.data.communities.length, 1)
+
+    const updated = await fetch(`${baseUrl}/api/admin/communities/${community.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ website: 'https://www.linkedin.com/company/aws-sbg', logo_url: 'https://cdn.example.com/logo.webp' }),
+    })
+    assert.equal(updated.status, 200)
+    const updatedRow = (await updated.json()).data
+    assert.equal(updatedRow.website, 'https://www.linkedin.com/company/aws-sbg')
+
+    const completeList = await (await fetch(`${baseUrl}/api/admin/communities?filter=complete`, { headers })).json()
+    assert.equal(completeList.data.counts.complete, 1)
+
+    const publicList = await (await fetch(`${baseUrl}/api/communities`)).json()
+    assert.equal(publicList.data.some((item) => item.id === community.id), true)
+
+    const createdEvent = await fetch(`${baseUrl}/api/admin/events`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'AWS Builder Meetup',
+        slug: 'aws-builder-meetup',
+        start_date: '2026-12-27',
+        community_id: community.id,
+        organizer_name: community.name,
+        extraction_status: 'manual',
+      }),
+    })
+    assert.equal(createdEvent.status, 201)
+    const savedEvent = (await createdEvent.json()).data
+    assert.equal(savedEvent.community_id, community.id)
+    assert.equal(eventCommunities.has(`${savedEvent.id}:${community.id}`), true)
+    events.delete(savedEvent.id)
+  } finally {
+    await fetch(`${baseUrl}/api/admin/communities/${community.id}`, { method: 'DELETE', headers })
+  }
+})
+
+test('PATCH auto-locks edited venue/status/date fields, supports unlock_fields, and filters needs_review', async () => {
+  const headers = { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.14' }
+  const id = '90000000-0000-4000-8000-000000000001'
+  events.set(id, {
+    id,
+    slug: 'lock-test-event',
+    name: 'Lock Test Event',
+    start_date: '2026-12-28',
+    start_time: '10:00:00',
+    start_at: '2026-12-28T04:30:00.000Z',
+    timezone: 'Asia/Kolkata',
+    venue_name: 'Old Venue',
+    registration_status: 'open',
+    needs_review: true,
+    manually_edited_fields: [],
+    status: 'draft',
+    deleted_at: null,
+  })
+  try {
+    const patchRes = await fetch(`${baseUrl}/api/admin/events/${id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ venue_name: 'Admin Edited Venue', registration_status: 'waitlist' }),
+    })
+    assert.equal(patchRes.status, 200)
+    const patched = (await patchRes.json()).data
+    assert.ok(patched.manually_edited_fields.includes('venue_name'))
+    assert.ok(patched.manually_edited_fields.includes('registration_status'))
+
+    const unlockRes = await fetch(`${baseUrl}/api/admin/events/${id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ unlock_fields: ['venue_name'] }),
+    })
+    assert.equal(unlockRes.status, 200)
+    const unlocked = (await unlockRes.json()).data
+    assert.equal(unlocked.manually_edited_fields.includes('venue_name'), false)
+    assert.ok(unlocked.manually_edited_fields.includes('registration_status'))
+
+    const reviewList = await (await fetch(`${baseUrl}/api/admin/events?needs_review=true`, { headers })).json()
+    assert.equal(reviewList.data.events.some((ev) => ev.id === id), true)
+
+    const changesRes = await fetch(`${baseUrl}/api/admin/events/${id}/changes`, { headers })
+    assert.equal(changesRes.status, 200)
+    assert.deepEqual((await changesRes.json()).data.changes, [])
+  } finally {
+    events.delete(id)
+  }
+})
+
+test('cron refresh endpoint requires a valid CRON_SECRET header', async () => {
+  const prevSecret = process.env.CRON_SECRET
+  try {
+    delete process.env.CRON_SECRET
+    const unconfigured = await fetch(`${baseUrl}/api/cron/refresh-events`, { method: 'POST' })
+    assert.equal(unconfigured.status, 503)
+
+    process.env.CRON_SECRET = 'super-secret-cron-token'
+    const unauthorized = await fetch(`${baseUrl}/api/cron/refresh-events`, { method: 'POST' })
+    assert.equal(unauthorized.status, 401)
+
+    const wrong = await fetch(`${baseUrl}/api/cron/refresh-events`, {
+      method: 'POST',
+      headers: { 'x-cron-secret': 'wrong-token' },
+    })
+    assert.equal(wrong.status, 401)
+
+    const accepted = await fetch(`${baseUrl}/api/cron/refresh-events?dry_run=true`, {
+      method: 'POST',
+      headers: { 'x-cron-secret': 'super-secret-cron-token' },
+    })
+    assert.equal(accepted.status, 202)
+    const acceptedBody = (await accepted.json()).data
+    assert.equal(acceptedBody.status, 'accepted')
+    assert.equal(acceptedBody.dryRun, true)
+
+    // Allow background dry-run over empty upcoming mock events to settle cleanly before sync test
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    const synced = await fetch(`${baseUrl}/api/cron/refresh-events?dry_run=true&sync=true`, {
+      method: 'POST',
+      headers: { 'x-cron-secret': 'super-secret-cron-token' },
+    })
+    assert.equal(synced.status, 200)
+    const body = (await synced.json()).data
+    assert.equal(body.dryRun, true)
+  } finally {
+    if (prevSecret === undefined) delete process.env.CRON_SECRET
+    else process.env.CRON_SECRET = prevSecret
   }
 })

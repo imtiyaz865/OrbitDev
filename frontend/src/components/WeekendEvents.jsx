@@ -1,98 +1,148 @@
-import { useRef } from 'react'
-import { format } from 'date-fns'
+import { useEffect, useMemo, useState } from 'react'
 import { localDateString } from '../utils/weekends.js'
+import { eventDateInIndia, eventTimeInIndia, formatIndiaDate } from '../utils/times.js'
 import { EventCard } from './EventCard.jsx'
-import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
+import { resolveEventBannerSources } from './EventBanner.jsx'
 
-function eventDate(event) {
-  return event.start_date || event.start_at?.slice(0, 10) || ''
+const DAY_PAGE_SIZE = 16
+const PRIORITY_LOAD_COUNT = 4
+const STAGGER_ANIM_COUNT = 8
+const CARD_PRELOAD_SIZES = '(min-width:1280px) 25vw, (min-width:1024px) 33vw, (min-width:640px) 50vw, 100vw'
+
+function eventIndiaDate(event) {
+  return eventDateInIndia(event) || event.start_date || event.start_at?.slice(0, 10) || ''
 }
 
-function EventGrid({ events }) {
-  return (
-    <div className="o-grid">
-      {events.map((event) => <EventCard event={event} key={event.id || event.slug} />)}
-    </div>
-  )
+function eventSortTime(event) {
+  return eventTimeInIndia(event) || '99:99'
 }
 
-export function WeekendEvents({ events, weekend }) {
-  const daysRef = useRef(null)
-  const days = [
-    { date: localDateString(weekend.start), label: 'Saturday', dateObject: weekend.start },
-    { date: localDateString(weekend.end), label: 'Sunday', dateObject: weekend.end },
-  ]
-  const sorted = [...events].sort((a, b) => (
-    eventDate(a).localeCompare(eventDate(b))
-    || (a.start_time || '99:99').localeCompare(b.start_time || '99:99')
-  ))
+export function WeekendEvents({ events, weekend, viewMode = 'grid', filterKey = 'all' }) {
+  const weekendKey = localDateString(weekend.start)
+  const [dayLimits, setDayLimits] = useState({})
 
-  useGSAP(() => {
-    return runWithMotion(({ motion }) => {
-      if (!motion) return
+  useEffect(() => {
+    setDayLimits({})
+  }, [weekendKey, filterKey])
 
-      ScrollTrigger.refresh()
+  const days = useMemo(() => [
+    { date: localDateString(weekend.start), label: 'Saturday' },
+    { date: localDateString(weekend.end), label: 'Sunday' },
+  ], [weekend.start, weekend.end])
 
-      gsap.utils.toArray('.o-day-head').forEach((head) => {
-        gsap.from(head, {
-          y: 16,
-          autoAlpha: 0,
-          duration: 0.52,
-          clearProps: 'transform,opacity,visibility',
-          scrollTrigger: { trigger: head, start: 'top 90%', once: true },
-        })
-      })
+  const sorted = useMemo(() => [...events].sort((a, b) => (
+    eventIndiaDate(a).localeCompare(eventIndiaDate(b))
+    || eventSortTime(a).localeCompare(eventSortTime(b))
+    || String(a.name || '').localeCompare(String(b.name || ''))
+  )), [events])
 
-      ScrollTrigger.batch('.o-card', {
-        start: 'top 90%',
-        once: true,
-        onEnter: (batch) => {
-          gsap.from(batch, {
-            y: 20,
-            opacity: 0,
-            duration: 0.54,
-            stagger: 0.05,
-            ease: 'power3.out',
-            clearProps: 'transform,opacity',
-          })
-        },
-      })
+  const dayGroups = useMemo(() => {
+    let runningIndex = 0
+    return days.map((day) => {
+      const all = sorted.filter((event) => eventIndiaDate(event) === day.date)
+      const currentLimit = dayLimits[day.date] ?? DAY_PAGE_SIZE
+      const effectiveLimit = Math.min(all.length, currentLimit)
+      const visible = all.slice(0, effectiveLimit)
+      const remaining = Math.max(0, all.length - visible.length)
+      const startIndex = runningIndex
+      runningIndex += visible.length
+      return {
+        ...day,
+        all,
+        visible,
+        startIndex,
+        hasMore: remaining > 0,
+        remaining,
+      }
     })
-  }, { dependencies: [events, weekend.start.getTime()], revertOnUpdate: true, scope: daysRef })
+  }, [days, sorted, dayLimits])
+
+  const firstRowEvents = useMemo(() => {
+    const flat = []
+    for (const group of dayGroups) {
+      flat.push(...group.visible)
+      if (flat.length >= PRIORITY_LOAD_COUNT) break
+    }
+    return flat.slice(0, PRIORITY_LOAD_COUNT)
+  }, [dayGroups])
+
+  // Preload the first row's posters using <link rel="preload" as="image">.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined
+    const links = []
+    for (const event of firstRowEvents) {
+      const sources = resolveEventBannerSources(event)
+      if (!sources.src) continue
+      const link = document.createElement('link')
+      link.rel = 'preload'
+      link.as = 'image'
+      link.setAttribute('fetchpriority', 'high')
+      link.referrerPolicy = 'no-referrer'
+      if (sources.srcSet) {
+        link.imageSrcset = sources.srcSet
+        link.imageSizes = CARD_PRELOAD_SIZES
+      } else {
+        link.href = sources.src
+      }
+      document.head.appendChild(link)
+      links.push(link)
+    }
+    return () => {
+      for (const link of links) link.remove()
+    }
+  }, [firstRowEvents])
 
   return (
-    <div ref={daysRef} className="o-days">
-      {days.map((day) => {
-        const dayEvents = sorted.filter((event) => eventDate(event) === day.date)
-        const timed = dayEvents.filter((event) => event.start_time || event.start_at)
-        const untimed = dayEvents.filter((event) => !event.start_time && !event.start_at)
-        return (
-          <section className="o-day" key={day.date} aria-labelledby={`day-${day.date}`}>
-            <header className="o-day-head">
-              <h3 id={`day-${day.date}`}>
-                {day.label}
-                <span>{format(day.dateObject, 'd MMMM')}</span>
-              </h3>
-              <span className="o-day-count">
-                {dayEvents.length} {dayEvents.length === 1 ? 'event' : 'events'}
-              </span>
-            </header>
-            {dayEvents.length === 0 ? (
-              <p className="o-day-empty">No events listed for {day.label} yet.</p>
-            ) : (
-              <div className="o-day-body">
-                {timed.length > 0 && <EventGrid events={timed} />}
-                {untimed.length > 0 && (
-                  <div className="o-day-untimed">
-                    <p className="o-label">Time to be announced</p>
-                    <EventGrid events={untimed} />
-                  </div>
-                )}
+    <div className="o-days">
+      {dayGroups.map((day) => (
+        <section className="o-day" key={day.date} aria-labelledby={`day-${day.date}`}>
+          <header className="o-day-head">
+            <h3 id={`day-${day.date}`}>
+              {day.label}
+              <span>{formatIndiaDate(day.date, { day: 'numeric', month: 'short' }).toUpperCase()}</span>
+            </h3>
+            <span className="o-day-line" aria-hidden="true" />
+            <span className="o-day-count">
+              {day.all.length} {day.all.length === 1 ? 'event' : 'events'}
+            </span>
+          </header>
+
+          {day.all.length === 0 ? (
+            <p className="o-day-empty">No events listed for {day.label} yet.</p>
+          ) : (
+            <div className="o-day-body">
+              <div className={`o-grid${viewMode === 'list' ? ' is-list-view' : ''}`}>
+                {day.visible.map((event, index) => {
+                  const globalIndex = day.startIndex + index
+                  return (
+                    <EventCard
+                      event={event}
+                      key={event.id || event.slug}
+                      priority={globalIndex < PRIORITY_LOAD_COUNT}
+                      staggerIndex={globalIndex < STAGGER_ANIM_COUNT ? globalIndex : -1}
+                      listView={viewMode === 'list'}
+                    />
+                  )
+                })}
               </div>
-            )}
-          </section>
-        )
-      })}
+              {day.hasMore && (
+                <div className="o-days-loadmore">
+                  <button
+                    type="button"
+                    className="o-button o-button-subtle"
+                    onClick={() => setDayLimits((prev) => ({
+                      ...prev,
+                      [day.date]: (prev[day.date] ?? DAY_PAGE_SIZE) + DAY_PAGE_SIZE,
+                    }))}
+                  >
+                    Show more ({day.remaining} remaining)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      ))}
     </div>
   )
 }

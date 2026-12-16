@@ -149,7 +149,7 @@ export function AdminWeeklyUpdatePage() {
           <pre>{text}</pre>
         </details>}
       </section>
-      <p className="weekly-update-footnote">Times and weekend dates are shown in Asia/Kolkata. Only published, non-cancelled events are listed; incomplete details stay visible for review.</p>
+      <p className="weekly-update-footnote">Only published, non-cancelled events are listed; incomplete details stay visible for review.</p>
     </section>
   )
 }

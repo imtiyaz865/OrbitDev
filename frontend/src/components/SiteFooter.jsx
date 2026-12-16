@@ -2,7 +2,6 @@ import { useRef } from 'react'
 import { ArrowUp, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Logo } from './Logo.jsx'
-import { UpdatesCta } from './SiteHeader.jsx'
 import { communityLinks, validExternalUrl } from '../data/communityLinks.js'
 import { primaryNavigation } from '../data/navigation.js'
 import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
@@ -23,14 +22,13 @@ export function SiteFooter() {
     return runWithMotion(({ motion }) => {
       if (!motion) return
 
-      gsap.from('.o-footer-top-row > *', {
+      gsap.from('.o-footer-brand', {
         y: 22,
         autoAlpha: 0,
         duration: 0.65,
-        stagger: 0.1,
         clearProps: 'transform,opacity,visibility',
         scrollTrigger: {
-          trigger: '.o-footer-top-row',
+          trigger: '.o-footer-main',
           start: 'top 92%',
           once: true,
         },
@@ -66,7 +64,7 @@ export function SiteFooter() {
   return (
     <footer ref={footerRef} className="o-footer">
       <div className="o-wrap">
-        <div className="o-footer-top-row">
+        <div className="o-footer-main">
           <div className="o-footer-brand">
             <Link to="/" aria-label="The Orbit, home">
               <Logo tone="light" />
@@ -77,19 +75,7 @@ export function SiteFooter() {
             </p>
           </div>
 
-          <div className="o-footer-subscribe">
-            <p className="o-footer-subscribe-title">Weekly Updates</p>
-            <div className="o-footer-subscribe-bar">
-              <span>Weekend event picks across Hyderabad</span>
-              <UpdatesCta className="o-footer-subscribe-btn" label="Get Updates" />
-            </div>
-            <p className="o-footer-subscribe-note">
-              Sent before Saturday morning · Direct organiser links, zero noise.
-            </p>
-          </div>
-        </div>
-
-        <div className="o-footer-columns">
+          <div className="o-footer-columns">
           <nav className="o-footer-col" aria-label="Explore">
             <p className="o-label">Explore</p>
             {primaryNavigation.map((item) => (
@@ -129,6 +115,7 @@ export function SiteFooter() {
                 </a>
               ))
               : <span className="o-muted">Channels opening soon</span>}
+          </div>
           </div>
         </div>
 

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, Image as ImageIcon, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowUpRight, History, Image as ImageIcon, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { TimeField } from '../../components/TimeField.jsx'
+import { CommunitySelect } from '../../components/admin/CommunitySelect.jsx'
 import { adminApi } from '../../services/adminApi.js'
 import { runSingleSubmission } from '../../utils/singleSubmission.js'
 import { classifyEventType, eventTypeOptions } from '../../utils/eventType.js'
@@ -9,8 +10,15 @@ import { registrationStatusOptions, registrationStatusSelectValue } from '../../
 import { toast } from 'react-toastify'
 import { isDuplicateError, showDuplicateToast } from './duplicateToast.jsx'
 import { FieldOrigin } from './FieldOrigin.jsx'
+import { FieldLock } from './FieldLock.jsx'
 
 const TYPE_SIGNAL_KEYS = new Set(['name', 'description', 'agenda_items', 'attendance_mode'])
+const LOCKABLE_FIELDS = new Set([
+  'venue_name', 'address', 'city', 'attendance_mode', 'online_details',
+  'registration_status', 'registration_url', 'start_date', 'start_time',
+  'end_date', 'end_time', 'name', 'description', 'organizer_name',
+  'banner_url', 'registration_fee_type', 'registration_amount', 'registration_currency',
+])
 // Existing database values; the select keeps any other stored value as an extra option.
 const VERIFICATION_OPTIONS = [['needs_review', 'Needs review'], ['verified', 'Verified'], ['unverified', 'Unverified']]
 import { AdminImportPage } from './AdminImportPage.jsx'
@@ -49,6 +57,53 @@ const listDefaults = {
 function StructuredEntries({ type, entries, onChange }) {
   const fields = listFields[type]
   const label = type === 'agenda_items' ? 'agenda item' : type.slice(0, -1)
+  function applyServerImageUpdate(updatedRecord) {
+    const imageFields = [
+      'banner_url',
+      'original_banner_url',
+      'image_url_400',
+      'image_url_800',
+      'image_url_1200',
+      'image_blur',
+      'image_color',
+      'image_width',
+      'image_height',
+      'updated_at',
+    ]
+    const patch = Object.fromEntries(imageFields.map((key) => [key, updatedRecord[key] ?? null]))
+    setBannerFailed(false)
+    setEvent((current) => (current ? { ...current, ...patch } : current))
+    setSavedEvent((current) => (current ? { ...current, ...patch } : current))
+  }
+
+  function refetchBanner() {
+    const candidateUrl = (event.banner_url || event.original_banner_url || '').trim()
+    if (!candidateUrl) {
+      setError('Enter a banner URL or original banner URL before re-fetching.')
+      return
+    }
+    return runAction('refetch_banner', async () => {
+      const updated = await adminApi.refetchEventBanner(id, candidateUrl)
+      applyServerImageUpdate(updated)
+      toast.success('Banner re-fetched and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
+  function uploadBannerFile(changeEvent) {
+    const file = changeEvent.target.files?.[0]
+    changeEvent.target.value = ''
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Banner image must be 5 MB or smaller.')
+      return
+    }
+    return runAction('upload_banner', async () => {
+      const updated = await adminApi.uploadEventBanner(id, file)
+      applyServerImageUpdate(updated)
+      toast.success('Banner uploaded and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
   return (
     <details className="editor-disclosure editor-list-disclosure">
       <summary>{type === 'agenda_items' ? 'Agenda' : `${type[0].toUpperCase()}${type.slice(1)}`}<span>{entries.length || 'Optional'}</span></summary>
@@ -89,7 +144,16 @@ function normalizeEventTimezone(event) {
 }
 
 // Bookkeeping fields the form rewrites on every keystroke; they do not count as user edits.
-const untrackedKeys = new Set(['missing_fields', 'field_provenance', 'extraction_metadata', 'updated_at'])
+const untrackedKeys = new Set(['missing_fields', 'field_provenance', 'extraction_metadata', 'updated_at', 'last_checked_at', 'last_changed_at', 'refresh_fail_count'])
+
+function formatSyncTimestamp(value) {
+  if (!value) return 'Never'
+  try {
+    return new Date(value).toLocaleString()
+  } catch {
+    return value
+  }
+}
 
 function editableSnapshot(event) {
   if (!event) return ''
@@ -124,7 +188,54 @@ function useUnsavedChangesGuard(active) {
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     document.addEventListener('click', onClick, true)
-    return () => {
+    function applyServerImageUpdate(updatedRecord) {
+    const imageFields = [
+      'banner_url',
+      'original_banner_url',
+      'image_url_400',
+      'image_url_800',
+      'image_url_1200',
+      'image_blur',
+      'image_color',
+      'image_width',
+      'image_height',
+      'updated_at',
+    ]
+    const patch = Object.fromEntries(imageFields.map((key) => [key, updatedRecord[key] ?? null]))
+    setBannerFailed(false)
+    setEvent((current) => (current ? { ...current, ...patch } : current))
+    setSavedEvent((current) => (current ? { ...current, ...patch } : current))
+  }
+
+  function refetchBanner() {
+    const candidateUrl = (event.banner_url || event.original_banner_url || '').trim()
+    if (!candidateUrl) {
+      setError('Enter a banner URL or original banner URL before re-fetching.')
+      return
+    }
+    return runAction('refetch_banner', async () => {
+      const updated = await adminApi.refetchEventBanner(id, candidateUrl)
+      applyServerImageUpdate(updated)
+      toast.success('Banner re-fetched and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
+  function uploadBannerFile(changeEvent) {
+    const file = changeEvent.target.files?.[0]
+    changeEvent.target.value = ''
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Banner image must be 5 MB or smaller.')
+      return
+    }
+    return runAction('upload_banner', async () => {
+      const updated = await adminApi.uploadEventBanner(id, file)
+      applyServerImageUpdate(updated)
+      toast.success('Banner uploaded and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
+  return () => {
       window.removeEventListener('beforeunload', onBeforeUnload)
       document.removeEventListener('click', onClick, true)
     }
@@ -139,8 +250,72 @@ export function AdminEventEditorPage() {
   const [busy, setBusy] = useState('')
   const [bannerFailed, setBannerFailed] = useState(false)
   const [invalidTimes, setInvalidTimes] = useState({})
+  const [communities, setCommunities] = useState([])
+  const [communitiesLoading, setCommunitiesLoading] = useState(true)
+  const [changes, setChanges] = useState([])
   const submissionLock = useRef(false)
+  const bannerUploadInputRef = useRef(null)
   const isNew = id === 'new'
+
+  useEffect(() => {
+    const controller = new AbortController()
+    adminApi.getCommunities({ page_size: 500 }, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setCommunities(data.communities || [])
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setCommunitiesLoading(false)
+      })
+    function applyServerImageUpdate(updatedRecord) {
+    const imageFields = [
+      'banner_url',
+      'original_banner_url',
+      'image_url_400',
+      'image_url_800',
+      'image_url_1200',
+      'image_blur',
+      'image_color',
+      'image_width',
+      'image_height',
+      'updated_at',
+    ]
+    const patch = Object.fromEntries(imageFields.map((key) => [key, updatedRecord[key] ?? null]))
+    setBannerFailed(false)
+    setEvent((current) => (current ? { ...current, ...patch } : current))
+    setSavedEvent((current) => (current ? { ...current, ...patch } : current))
+  }
+
+  function refetchBanner() {
+    const candidateUrl = (event.banner_url || event.original_banner_url || '').trim()
+    if (!candidateUrl) {
+      setError('Enter a banner URL or original banner URL before re-fetching.')
+      return
+    }
+    return runAction('refetch_banner', async () => {
+      const updated = await adminApi.refetchEventBanner(id, candidateUrl)
+      applyServerImageUpdate(updated)
+      toast.success('Banner re-fetched and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
+  function uploadBannerFile(changeEvent) {
+    const file = changeEvent.target.files?.[0]
+    changeEvent.target.value = ''
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Banner image must be 5 MB or smaller.')
+      return
+    }
+    return runAction('upload_banner', async () => {
+      const updated = await adminApi.uploadEventBanner(id, file)
+      applyServerImageUpdate(updated)
+      toast.success('Banner uploaded and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
+  return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     if (isNew) {
@@ -155,6 +330,9 @@ export function AdminEventEditorPage() {
       setEvent(normalized)
       setSavedEvent(normalized)
     }).catch((err) => setError(err.message))
+    adminApi.getEventChanges(id)
+      .then((res) => setChanges(res.changes || []))
+      .catch(() => setChanges([]))
   }, [id, isNew])
 
   const savedSnapshot = useMemo(() => editableSnapshot(savedEvent), [savedEvent])
@@ -174,9 +352,14 @@ export function AdminEventEditorPage() {
     const missingFields = new Set(event.missing_fields || [])
     if (value == null || value === '') missingFields.add(key)
     else missingFields.delete(key)
+    const currentManual = Array.isArray(event.manually_edited_fields) ? event.manually_edited_fields : []
+    const nextManual = LOCKABLE_FIELDS.has(key) && !currentManual.includes(key)
+      ? [...currentManual, key]
+      : currentManual
     const next = {
       ...event,
       [key]: value,
+      manually_edited_fields: nextManual,
       missing_fields: [...missingFields],
       extraction_metadata: value != null && value !== '' && event.extraction_metadata?.warnings
         ? { ...event.extraction_metadata, warnings: event.extraction_metadata.warnings.filter((warning) => warning.field !== key) }
@@ -202,6 +385,7 @@ export function AdminEventEditorPage() {
     }
     const updated = await adminApi.updateEvent(id, {
       ...event,
+      community_id: event.community_id || null,
       timezone: INDIA_TIME_ZONE,
       source_url: event.source_url || null,
       tags: typeof event.tags === 'string' ? event.tags.split(',').map((tag) => tag.trim()).filter(Boolean) : event.tags,
@@ -272,11 +456,168 @@ export function AdminEventEditorPage() {
     })
   }
 
+  function unlockField(field) {
+    return runAction('unlock', async () => {
+      const updated = await adminApi.updateEvent(id, { unlock_fields: [field] })
+      const nextLocked = Array.isArray(updated.manually_edited_fields)
+        ? updated.manually_edited_fields
+        : (event.manually_edited_fields || []).filter((item) => item !== field)
+      setEvent((current) => (current ? { ...current, manually_edited_fields: nextLocked, updated_at: updated.updated_at } : current))
+      setSavedEvent((current) => (current ? { ...current, manually_edited_fields: nextLocked, updated_at: updated.updated_at } : current))
+      toast.success(`Unlocked "${field.replaceAll('_', ' ')}" for auto-updates.`)
+    })
+  }
+
+  function toggleAutoUpdate() {
+    const nextEnabled = event.auto_update_enabled === false
+    return runAction('auto_update', async () => {
+      const updated = await adminApi.updateEvent(id, { auto_update_enabled: nextEnabled })
+      setEvent((current) => (current ? { ...current, auto_update_enabled: updated.auto_update_enabled, updated_at: updated.updated_at } : current))
+      setSavedEvent((current) => (current ? { ...current, auto_update_enabled: updated.auto_update_enabled, updated_at: updated.updated_at } : current))
+      toast.success(nextEnabled ? 'Auto-update enabled for this event.' : 'Auto-update paused for this event.')
+    })
+  }
+
+  function refreshNow() {
+    return runAction('refresh_now', async () => {
+      const res = await adminApi.refreshEvent(id)
+      if (res?.event) {
+        const refreshed = normalizeEventTimezone(res.event)
+        setSavedEvent(refreshed)
+        if (dirty) {
+          setEvent((current) => ({
+            ...current,
+            last_checked_at: refreshed.last_checked_at,
+            last_changed_at: refreshed.last_changed_at,
+            refresh_fail_count: refreshed.refresh_fail_count,
+            needs_review: refreshed.needs_review,
+            suggested_status: refreshed.suggested_status,
+            review_reason: refreshed.review_reason,
+          }))
+        } else {
+          setEvent(refreshed)
+        }
+      }
+      const history = await adminApi.getEventChanges(id).catch(() => ({ changes: [] }))
+      setChanges(history.changes || [])
+
+      if (res?.outcome === 'updated') {
+        toast.success(`Refreshed: updated ${res.changes.map((c) => c.field.replaceAll('_', ' ')).join(', ')}.`)
+      } else if (res?.outcome === 'needs_review') {
+        toast.warning(res.updates?.review_reason || 'Refreshed: event flagged for review.')
+      } else if (res?.outcome === 'failed') {
+        toast.error(`Refresh failed: ${res.error || 'Could not reach source URL.'}`)
+      } else {
+        toast.info('Refreshed: no changes detected on the source page.')
+      }
+    })
+  }
+
+  function dismissReviewFlag() {
+    return runAction('dismiss_review', async () => {
+      const updated = await adminApi.updateEvent(id, {
+        needs_review: false,
+        suggested_status: null,
+        review_reason: null,
+      })
+      setEvent((current) => (current ? { ...current, needs_review: false, suggested_status: null, review_reason: null, updated_at: updated.updated_at } : current))
+      setSavedEvent((current) => (current ? { ...current, needs_review: false, suggested_status: null, review_reason: null, updated_at: updated.updated_at } : current))
+      toast.success('Review flag cleared.')
+    })
+  }
+
+  function applySuggestedStatus() {
+    const nextStatus = event.suggested_status === 'cancelled' || event.suggested_status === 'closed'
+      ? 'closed'
+      : event.suggested_status
+    if (!nextStatus) return
+    return runAction('apply_suggested', async () => {
+      const updated = await adminApi.updateEvent(id, {
+        registration_status: nextStatus,
+        needs_review: false,
+        suggested_status: null,
+        review_reason: null,
+      })
+      const normalized = normalizeEventTimezone(updated)
+      setEvent(normalized)
+      setSavedEvent(normalized)
+      toast.success(`Registration status set to "${nextStatus}" and review flag cleared.`)
+    })
+  }
+
+  function applyServerImageUpdate(updatedRecord) {
+    const imageFields = [
+      'banner_url',
+      'original_banner_url',
+      'image_url_400',
+      'image_url_800',
+      'image_url_1200',
+      'image_blur',
+      'image_color',
+      'image_width',
+      'image_height',
+      'updated_at',
+    ]
+    const patch = Object.fromEntries(imageFields.map((key) => [key, updatedRecord[key] ?? null]))
+    setBannerFailed(false)
+    setEvent((current) => (current ? { ...current, ...patch } : current))
+    setSavedEvent((current) => (current ? { ...current, ...patch } : current))
+  }
+
+  function refetchBanner() {
+    const candidateUrl = (event.banner_url || event.original_banner_url || '').trim()
+    if (!candidateUrl) {
+      setError('Enter a banner URL or original banner URL before re-fetching.')
+      return
+    }
+    return runAction('refetch_banner', async () => {
+      const updated = await adminApi.refetchEventBanner(id, candidateUrl)
+      applyServerImageUpdate(updated)
+      toast.success('Banner re-fetched and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
+  function uploadBannerFile(changeEvent) {
+    const file = changeEvent.target.files?.[0]
+    changeEvent.target.value = ''
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Banner image must be 5 MB or smaller.')
+      return
+    }
+    return runAction('upload_banner', async () => {
+      const updated = await adminApi.uploadEventBanner(id, file)
+      applyServerImageUpdate(updated)
+      toast.success('Banner uploaded and optimized (400w/800w/1200w WebP).')
+    })
+  }
+
   return (
     <div className="admin-page admin-event-editor">
       <Link to="/admin/events" className="admin-back"><ArrowLeft size={14} /> All events</Link>
       <div className="admin-page-heading editor-page-heading"><div><span className="admin-eyebrow">EVENT</span><h1>{event.name || 'Edit event'}</h1></div><Status status={event.status} /></div>
       {error && <div className="admin-alert" role="alert">{error}</div>}
+      {event.needs_review && (
+        <div className="editor-review-banner" role="status">
+          <div className="editor-review-copy">
+            <strong><AlertTriangle size={15} aria-hidden="true" /> Needs review</strong>
+            <p>{event.review_reason || 'This event was flagged for manual review during auto-refresh.'}</p>
+            {event.suggested_status && (
+              <span className="editor-suggested-status">Suggested status: <code>{event.suggested_status}</code></span>
+            )}
+          </div>
+          <div className="editor-review-actions">
+            {(event.suggested_status === 'cancelled' || event.suggested_status === 'closed') && (
+              <button className="admin-secondary-button" type="button" onClick={applySuggestedStatus} disabled={Boolean(busy)}>
+                {busy === 'apply_suggested' ? 'Applying…' : 'Set status to Closed'}
+              </button>
+            )}
+            <button className="admin-secondary-button" type="button" onClick={dismissReviewFlag} disabled={Boolean(busy)}>
+              {busy === 'dismiss_review' ? 'Clearing…' : 'Mark reviewed'}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="editor-action-bar">
         <div>
           {dirty && <span className="form-data-state is-missing editor-unsaved">Unsaved changes</span>}
@@ -285,47 +626,127 @@ export function AdminEventEditorPage() {
           <button className="admin-primary-button" type="button" onClick={save} disabled={Boolean(busy)}>{busy === 'save' ? 'Saving…' : 'Save changes'}</button>
         </div>
       </div>
+      <section className="editor-sync-panel" aria-label="Auto-refresh status and controls">
+        <div className="editor-sync-meta">
+          <div><span>Last checked</span><strong>{formatSyncTimestamp(event.last_checked_at)}</strong></div>
+          <div><span>Last changed</span><strong>{formatSyncTimestamp(event.last_changed_at)}</strong></div>
+        </div>
+        <div className="editor-sync-controls">
+          <label className="editor-auto-toggle">
+            <input
+              type="checkbox"
+              checked={event.auto_update_enabled !== false}
+              onChange={toggleAutoUpdate}
+              disabled={Boolean(busy)}
+            />
+            <span>Auto-update this event</span>
+          </label>
+          <button
+            className="admin-secondary-button"
+            type="button"
+            onClick={refreshNow}
+            disabled={Boolean(busy) || !event.source_url?.trim()}
+            title={event.source_url?.trim() ? 'Scrape source URL now via Firecrawl' : 'Add a source URL first'}
+          >
+            <RefreshCw size={14} className={busy === 'refresh_now' ? 'spin' : undefined} aria-hidden="true" />
+            {busy === 'refresh_now' ? 'Refreshing…' : 'Refresh now'}
+          </button>
+        </div>
+      </section>
       <form className="admin-edit-fields editor-form" onSubmit={(submitEvent) => submitEvent.preventDefault()}>
         <section className="editor-primary-fields" aria-label="Essential event details">
-          <label className="admin-field editor-title-field">Event title<input autoFocus value={event.name || ''} onChange={(inputEvent) => updateField('name', inputEvent.target.value)} /></label>
+          <label className="admin-field editor-title-field"><span className="field-label-row">Event title<FieldLock field="name" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input autoFocus value={event.name || ''} onChange={(inputEvent) => updateField('name', inputEvent.target.value)} /></label>
           <div className="editor-field-grid editor-date-fields">
-            <label className="admin-field">Start date{(!event.start_date || event.missing_fields?.includes('start_date')) && <span className="form-data-state is-missing">Needs review</span>}<input type="date" value={event.start_date || ''} onChange={(inputEvent) => updateField('start_date', inputEvent.target.value)} /></label>
-            <label className="admin-field">Start time{(!event.start_time || event.missing_fields?.includes('start_time')) && <span className="form-data-state is-missing">Needs review</span>}<TimeField value={event.start_time} onChange={(value) => updateField('start_time', value)} onValidationChange={(invalid) => setInvalidTimes((current) => current.start_time === invalid ? current : { ...current, start_time: invalid })} resetKey={id} /></label>
-            <label className="admin-field">End date{(!event.end_date || event.missing_fields?.includes('end_date')) && <span className="form-data-state is-missing">Needs review</span>}<input type="date" value={event.end_date || ''} onChange={(inputEvent) => updateField('end_date', inputEvent.target.value)} /></label>
-            <label className="admin-field">End time{(!event.end_time || event.missing_fields?.includes('end_time')) && <span className="form-data-state is-missing">Needs review</span>}<TimeField value={event.end_time} onChange={(value) => updateField('end_time', value)} onValidationChange={(invalid) => setInvalidTimes((current) => current.end_time === invalid ? current : { ...current, end_time: invalid })} resetKey={id} /></label>
+            <label className="admin-field"><span className="field-label-row">Start date<FieldLock field="start_date" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>{(!event.start_date || event.missing_fields?.includes('start_date')) && <span className="form-data-state is-missing">Needs review</span>}<input type="date" value={event.start_date || ''} onChange={(inputEvent) => updateField('start_date', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Start time<FieldLock field="start_time" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>{(!event.start_time || event.missing_fields?.includes('start_time')) && <span className="form-data-state is-missing">Needs review</span>}<TimeField value={event.start_time} onChange={(value) => updateField('start_time', value)} onValidationChange={(invalid) => setInvalidTimes((current) => current.start_time === invalid ? current : { ...current, start_time: invalid })} resetKey={id} /></label>
+            <label className="admin-field"><span className="field-label-row">End date<FieldLock field="end_date" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>{(!event.end_date || event.missing_fields?.includes('end_date')) && <span className="form-data-state is-missing">Needs review</span>}<input type="date" value={event.end_date || ''} onChange={(inputEvent) => updateField('end_date', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">End time<FieldLock field="end_time" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>{(!event.end_time || event.missing_fields?.includes('end_time')) && <span className="form-data-state is-missing">Needs review</span>}<TimeField value={event.end_time} onChange={(value) => updateField('end_time', value)} onValidationChange={(invalid) => setInvalidTimes((current) => current.end_time === invalid ? current : { ...current, end_time: invalid })} resetKey={id} /></label>
           </div>
-          <p className="form-provenance-note">Event times use Asia/Kolkata. Existing records in another timezone are shown converted to Hyderabad local time.</p>
           <div className="editor-field-grid">
-            <label className="admin-field">Attendance<select value={event.attendance_mode || ''} onChange={(inputEvent) => updateField('attendance_mode', inputEvent.target.value)}><option value="">Not specified</option><option value="offline">In person</option><option value="online">Online</option><option value="mixed">Hybrid</option></select></label>
-            <label className="admin-field">Venue<input value={event.venue_name || ''} onChange={(inputEvent) => updateField('venue_name', inputEvent.target.value)} /></label>
-            <label className="admin-field editor-field-full">Organizer<input value={event.organizer_name || ''} onChange={(inputEvent) => updateField('organizer_name', inputEvent.target.value)} /></label>
-            <label className="admin-field editor-field-full">Description<textarea rows="6" value={event.description || ''} onChange={(inputEvent) => updateField('description', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Attendance<FieldLock field="attendance_mode" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><select value={event.attendance_mode || ''} onChange={(inputEvent) => updateField('attendance_mode', inputEvent.target.value)}><option value="">Not specified</option><option value="offline">In person</option><option value="online">Online</option><option value="mixed">Hybrid</option></select></label>
+            <label className="admin-field"><span className="field-label-row">Venue<FieldLock field="venue_name" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.venue_name || ''} onChange={(inputEvent) => updateField('venue_name', inputEvent.target.value)} /></label>
+            <div className="editor-field-full">
+              <CommunitySelect
+                communities={communities}
+                loading={communitiesLoading}
+                value={event.community_id || null}
+                fallbackName={event.organizer_name || ''}
+                onSelectCommunity={(community) => {
+                  if (community) {
+                    setEvent((current) => ({
+                      ...current,
+                      community_id: community.id,
+                      organizer_name: community.name,
+                      organizer_website: current.organizer_website || community.website || null,
+                      organizer_logo_url: current.organizer_logo_url || community.logo_url || null,
+                    }))
+                  } else {
+                    updateField('community_id', null)
+                  }
+                }}
+                onFallbackNameChange={(name) => updateField('organizer_name', name)}
+                onCommunityCreated={(created) => {
+                  setCommunities((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
+                }}
+              />
+            </div>
+            <label className="admin-field editor-field-full"><span className="field-label-row">Description<FieldLock field="description" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><textarea rows="6" value={event.description || ''} onChange={(inputEvent) => updateField('description', inputEvent.target.value)} /></label>
           </div>
           <div className="editor-banner-field">
-            <label className="admin-field">Banner image URL<input type="url" value={event.banner_url || ''} onChange={(inputEvent) => updateField('banner_url', inputEvent.target.value)} /></label>
+            <div className="editor-banner-controls">
+              <label className="admin-field"><span className="field-label-row">Banner image URL<FieldLock field="banner_url" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input type="url" value={event.banner_url || ''} onChange={(inputEvent) => updateField('banner_url', inputEvent.target.value)} /></label>
+              <div className="editor-banner-actions">
+                <button
+                  className="admin-secondary-button"
+                  type="button"
+                  onClick={refetchBanner}
+                  disabled={Boolean(busy) || (!event.banner_url && !event.original_banner_url)}
+                >
+                  <RefreshCw size={14} />
+                  {busy === 'refetch_banner' ? 'Re-fetching…' : 'Re-fetch image'}
+                </button>
+                <button
+                  className="admin-secondary-button"
+                  type="button"
+                  onClick={() => bannerUploadInputRef.current?.click()}
+                  disabled={Boolean(busy)}
+                >
+                  <Upload size={14} />
+                  {busy === 'upload_banner' ? 'Uploading…' : 'Upload banner'}
+                </button>
+                <input
+                  ref={bannerUploadInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+                  hidden
+                  onChange={uploadBannerFile}
+                />
+              </div>
+              <span className="form-provenance-note">Max 5 MB (JPEG, PNG, WebP, AVIF, GIF). Generates 400w, 800w &amp; 1200w WebP + blur placeholder.</span>
+            </div>
             {event.banner_url && !bannerFailed
-              ? <img key={event.banner_url} className="editor-banner-preview" src={event.banner_url} referrerPolicy="no-referrer" alt={`${event.name || 'Event'} banner preview`} decoding="async" onError={() => setBannerFailed(true)} />
-              : <div className="editor-banner-empty"><ImageIcon size={18} /><span>{bannerFailed ? 'Preview unavailable. Check the image URL.' : 'Banner preview'}</span></div>}
+              ? <img key={event.banner_url} className="editor-banner-preview" src={event.image_url_800 || event.banner_url} referrerPolicy="no-referrer" alt={`${event.name || 'Event'} banner preview`} decoding="async" onError={() => setBannerFailed(true)} />
+              : <div className="editor-banner-empty"><ImageIcon size={18} /><span>{bannerFailed ? 'Preview unavailable. Check the image URL or upload a banner.' : 'Banner preview'}</span></div>}
           </div>
         </section>
 
         <details className="editor-disclosure">
           <summary>Location & registration</summary>
           <div className="editor-disclosure-content editor-field-grid">
-            <label className="admin-field">Address<input value={event.address || ''} onChange={(inputEvent) => updateField('address', inputEvent.target.value)} /></label>
-            <label className="admin-field">City<input value={event.city || ''} onChange={(inputEvent) => updateField('city', inputEvent.target.value)} /></label>
-            <label className="admin-field editor-field-full">Online details<textarea rows="3" value={event.online_details || ''} onChange={(inputEvent) => updateField('online_details', inputEvent.target.value)} /></label>
-            <label className="admin-field editor-field-full">Registration URL<input type="url" value={event.registration_url || ''} onChange={(inputEvent) => updateField('registration_url', inputEvent.target.value)} /></label>
-            <label className="admin-field">Fee type<input value={event.registration_fee_type || ''} onChange={(inputEvent) => updateField('registration_fee_type', inputEvent.target.value)} /></label>
-            <label className="admin-field">Fee amount<input type="number" min="0" step="any" value={event.registration_amount ?? ''} onChange={(inputEvent) => updateField('registration_amount', inputEvent.target.value)} /></label>
-            <label className="admin-field">Fee currency<input value={event.registration_currency || ''} onChange={(inputEvent) => updateField('registration_currency', inputEvent.target.value)} /></label>
-            <label className="admin-field">Registration status
+            <label className="admin-field"><span className="field-label-row">Address<FieldLock field="address" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.address || ''} onChange={(inputEvent) => updateField('address', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">City<FieldLock field="city" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.city || ''} onChange={(inputEvent) => updateField('city', inputEvent.target.value)} /></label>
+            <label className="admin-field editor-field-full"><span className="field-label-row">Online details<FieldLock field="online_details" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><textarea rows="3" value={event.online_details || ''} onChange={(inputEvent) => updateField('online_details', inputEvent.target.value)} /></label>
+            <label className="admin-field editor-field-full"><span className="field-label-row">Registration URL<FieldLock field="registration_url" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input type="url" value={event.registration_url || ''} onChange={(inputEvent) => updateField('registration_url', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Fee type<FieldLock field="registration_fee_type" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.registration_fee_type || ''} onChange={(inputEvent) => updateField('registration_fee_type', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Fee amount<FieldLock field="registration_amount" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input type="number" min="0" step="any" value={event.registration_amount ?? ''} onChange={(inputEvent) => updateField('registration_amount', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Fee currency<FieldLock field="registration_currency" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.registration_currency || ''} onChange={(inputEvent) => updateField('registration_currency', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Registration status<FieldLock field="registration_status" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>
               <select value={registrationStatusSelectValue(event.registration_status)} onChange={(inputEvent) => updateField('registration_status', inputEvent.target.value)}>
                 {registrationStatusOptions(event.registration_status).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
               </select>
               <FieldOrigin field="registration_status" provenance={event.field_provenance?.registration_status} />
             </label>
-            <label className="admin-field">Registration deadline<input type="datetime-local" value={isoToZonedInput(event.registration_deadline, event.timezone)} onChange={(inputEvent) => updateField('registration_deadline', inputEvent.target.value)} /></label>
+            <label className="admin-field">Registration deadline<input type="datetime-local" value={isoToZonedInput(event.registration_deadline, INDIA_TIME_ZONE)} onChange={(inputEvent) => updateField('registration_deadline', inputEvent.target.value)} /></label>
           </div>
         </details>
 
@@ -370,15 +791,40 @@ export function AdminEventEditorPage() {
           </div>
         </details>
 
+        <details className="editor-disclosure editor-history-disclosure" open={changes.length > 0}>
+          <summary><span className="editor-changes-summary-title"><History size={14} aria-hidden="true" /> Change history</span><span>{changes.length ? `${changes.length} recorded` : 'No changes yet'}</span></summary>
+          {changes.length > 0 ? (
+            <ul className="editor-change-history">
+              {changes.map((item) => (
+                <li key={item.id || `${item.field}-${item.created_at}`}>
+                  <div className="editor-change-head">
+                    <strong>{item.field.replaceAll('_', ' ')}</strong>
+                    <span>{item.source || 'firecrawl'} · {formatSyncTimestamp(item.created_at)}</span>
+                  </div>
+                  <div className="editor-change-diff">
+                    <span className="editor-change-old">{item.old_value ?? 'empty'}</span>
+                    <span aria-hidden="true">→</span>
+                    <span className="editor-change-new">{item.new_value ?? 'empty'}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="editor-change-empty">No auto-refresh updates have been recorded for this event yet.</p>
+          )}
+        </details>
+
         <details className="editor-disclosure editor-history-disclosure">
           <summary>Record history</summary>
           <dl className="editor-history-list">
             <div><dt>Source</dt><dd>{event.source_platform || 'Manual entry'}</dd></div>
             <div><dt>Extracted</dt><dd>{event.extracted_at ? new Date(event.extracted_at).toLocaleString() : 'Not extracted'}</dd></div>
+            <div><dt>Last checked</dt><dd>{formatSyncTimestamp(event.last_checked_at)}</dd></div>
+            <div><dt>Last changed</dt><dd>{formatSyncTimestamp(event.last_changed_at)}</dd></div>
             <div><dt>Last verified</dt><dd>{event.last_verified_at ? new Date(event.last_verified_at).toLocaleString() : 'Not verified'}</dd></div>
             <div><dt>Updated</dt><dd>{event.updated_at ? new Date(event.updated_at).toLocaleString() : '—'}</dd></div>
             <div><dt>Missing fields</dt><dd>{event.missing_fields?.length ? event.missing_fields.join(', ') : 'None recorded'}</dd></div>
-            <div><dt>Field provenance</dt><dd>{Object.keys(event.field_provenance || {}).length ? Object.keys(event.field_provenance).join(', ') : 'None recorded'}</dd></div>
+            <div><dt>Locked fields</dt><dd>{event.manually_edited_fields?.length ? event.manually_edited_fields.join(', ') : 'None'}</dd></div>
           </dl>
         </details>
       </form>

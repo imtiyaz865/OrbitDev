@@ -1,8 +1,9 @@
+import { TZ } from '../config/timezone.js'
 import { predictEventType } from './eventType.js'
 import { resolveRegistrationStatus } from './registrationStatus.js'
 
-const REQUIRED_FOR_VERIFICATION = ['name', 'start_date', 'start_time', 'timezone']
-const SCHEDULE_FIELDS = new Set(['start_date', 'start_time', 'end_date', 'end_time', 'timezone', 'general'])
+const REQUIRED_FOR_VERIFICATION = ['name', 'start_date', 'start_time']
+const SCHEDULE_FIELDS = new Set(['start_date', 'start_time', 'end_date', 'end_time', 'general'])
 
 function words(text) {
   return (String(text || '').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'’+#.-]*/gu) || [])
@@ -58,7 +59,7 @@ export function imageUrlExpiry(value, now = new Date()) {
 }
 
 function indiaToday(now) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(now)
 }
 
 /**
@@ -69,7 +70,7 @@ function indiaToday(now) {
  * the import can start as `verified`. Never invents values.
  */
 export function finalizeImport(result, analysis = null, { now = new Date() } = {}) {
-  const fields = { ...result.fields }
+  const fields = { ...result.fields, timezone: result.fields?.timezone || TZ }
   const provenance = { ...result.field_provenance }
   const warnings = [...(result.warnings || [])]
   const missing = new Set(result.missing_fields || [])
@@ -122,7 +123,7 @@ export function finalizeImport(result, analysis = null, { now = new Date() } = {
     warnings.push({ field: flag.field === 'general' ? 'review' : flag.field, message: `AI review: ${flag.message}` })
     if (flag.kind === 'date_time' && SCHEDULE_FIELDS.has(flag.field)) {
       scheduleConcern = true
-      if (['start_date', 'start_time', 'timezone'].includes(flag.field)) missing.add(flag.field)
+      if (['start_date', 'start_time'].includes(flag.field)) missing.add(flag.field)
     }
   }
 

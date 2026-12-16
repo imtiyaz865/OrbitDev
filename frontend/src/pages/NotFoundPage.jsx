@@ -2,13 +2,17 @@ import { useRef } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useSeo } from '../seo/useSeo.js'
+import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
 import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 export function NotFoundPage() {
   const sectionRef = useRef(null)
+  const { skipInitialPageMotion } = usePageTransition()
+  const enteredViaTransitionRef = useRef(skipInitialPageMotion)
   useSeo({ title: 'Page not found · The Orbit', robots: 'noindex, follow' })
 
   useGSAP(() => {
+    if (enteredViaTransitionRef.current) return undefined
     return runWithMotion(({ motion }) => {
       if (!motion) return
       gsap.from('.o-wrap > *', {

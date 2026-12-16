@@ -1,30 +1,82 @@
-import { useEffect } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Suspense, useEffect, useRef } from 'react'
+import { Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { SiteHeader } from './SiteHeader.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
+import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
 import { ScrollTrigger } from '../utils/gsap.js'
 import '../styles/site.css'
 
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
+function OutletSuspenseFallback() {
+  const { setRouteSuspending } = usePageTransition()
+  useEffect(() => {
+    setRouteSuspending(true)
+    return () => setRouteSuspending(false)
+  }, [setRouteSuspending])
+  return <div className="route-loading" role="status">Loading</div>
+}
+
 /**
  * Native scrolling throughout (no wheel hijacking). New routes start at the
- * top instantly; in-page anchors glide there unless reduced motion is set.
+ * top instantly while covered; back/forward restores scroll position; in-page
+ * anchors glide smoothly unless reduced motion is set or transitioning across routes.
  */
 function useScrollOnNavigate() {
-  const { pathname, hash } = useLocation()
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const { getSavedScrollPosition, wasTriggeredByTransition, withUnlockedScroll } = usePageTransition()
+  const prevPathnameRef = useRef(location.pathname)
+
   useEffect(() => {
-    if (!hash) {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+    const pathnameChanged = prevPathnameRef.current !== location.pathname
+    prevPathnameRef.current = location.pathname
+
+    if (navigationType === 'POP') {
+      if (!location.hash) {
+        const savedTop = getSavedScrollPosition(location.key)
+        withUnlockedScroll(() => {
+          window.scrollTo({ top: savedTop, left: 0, behavior: 'instant' })
+        })
+        const id = requestAnimationFrame(() => {
+          withUnlockedScroll(() => {
+            window.scrollTo({ top: savedTop, left: 0, behavior: 'instant' })
+          })
+        })
+        return () => cancelAnimationFrame(id)
+      }
+    }
+
+    if (!location.hash) {
+      if (pathnameChanged) {
+        withUnlockedScroll(() => {
+          window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+        })
+      }
       return undefined
     }
-    // Wait a frame so the target section exists before scrolling to it.
+
+    const crossRouteTransition = wasTriggeredByTransition()
     const id = requestAnimationFrame(() => {
-      document.getElementById(decodeURIComponent(hash.slice(1)))
-        ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
+      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+      if (!target) return
+      withUnlockedScroll(() => {
+        target.scrollIntoView({
+          behavior: crossRouteTransition || prefersReducedMotion() ? 'auto' : 'smooth',
+          block: 'start',
+        })
+      })
     })
     return () => cancelAnimationFrame(id)
-  }, [pathname, hash])
+  }, [
+    location.pathname,
+    location.hash,
+    location.key,
+    navigationType,
+    getSavedScrollPosition,
+    wasTriggeredByTransition,
+    withUnlockedScroll,
+  ])
 }
 
 /** Mark the shared document so public anchor behavior can honor reduced motion. */
@@ -40,6 +92,7 @@ export function PublicLayout() {
   useScrollOnNavigate()
   usePublicDocumentClass()
   const { pathname } = useLocation()
+  const { transitionStage } = usePageTransition()
 
   useEffect(() => {
     const id = requestAnimationFrame(() => ScrollTrigger.refresh())
@@ -50,8 +103,10 @@ export function PublicLayout() {
     <div className="site" id="top">
       <a className="o-skip" href="#main">Skip to content</a>
       <SiteHeader />
-      <main id="main" tabIndex={-1}>
-        <Outlet />
+      <main id="main" tabIndex={-1} data-transition-stage={transitionStage}>
+        <Suspense fallback={<OutletSuspenseFallback />}>
+          <Outlet />
+        </Suspense>
       </main>
       <SiteFooter />
     </div>
