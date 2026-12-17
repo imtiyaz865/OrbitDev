@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { TZ } from './src/config/timezone.js'
+import { buildCspHeader } from './src/config/csp.js'
 
 const STATIC_ROUTES = [
   { path: '/', changefreq: 'daily', priority: '1.0' },
@@ -102,6 +104,14 @@ function orbitSeo(env) {
   }
 }
 
+function loadProductionHeaders(env) {
+  const vercelConfig = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url), 'utf8'))
+  const catchAllRule = vercelConfig.headers?.find((entry) => entry.source === '/(.*)')
+  const headers = Object.fromEntries((catchAllRule?.headers || []).map(({ key, value }) => [key, value]))
+  headers['Content-Security-Policy'] = buildCspHeader(env)
+  return headers
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
@@ -113,6 +123,9 @@ export default defineConfig(({ mode }) => {
       },
       host: '0.0.0.0',
       allowedHosts: ['.trycloudflare.com']
+    },
+    preview: {
+      headers: loadProductionHeaders(env),
     },
   }
 })

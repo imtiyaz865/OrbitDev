@@ -11,7 +11,6 @@ if (typeof window !== 'undefined') {
   gsap.defaults({
     ease: 'power3.out',
     duration: 0.62,
-    force3D: true,
   })
   ScrollTrigger.config({
     ignoreMobileResize: true,
