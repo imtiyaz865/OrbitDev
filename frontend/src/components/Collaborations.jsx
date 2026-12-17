@@ -7,41 +7,63 @@ import {
   formatCollaborationDate,
   sortCollaborations,
 } from '../data/collaborations.js'
-import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
+import { useOffscreenPause } from '../hooks/useOffscreenPause.js'
+import { communityInitials } from '../utils/communityLogo.js'
+import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
+
+const IMAGE_DIMENSIONS = {
+  'devfest-hyderabad-2026': { width: 800, height: 450 },
+  'aws-student-community-days-2026': { width: 800, height: 1018 },
+  'tech-horizon-2': { width: 800, height: 795 },
+  'ai-product-builder-workshop': { width: 800, height: 1066 },
+  'agentic-hour': { width: 800, height: 1128 },
+  'elastic-user-group-workshop': { width: 800, height: 800 },
+  'hyderabad-pgdays-2026': { width: 800, height: 1066 },
+}
 
 /**
- * Renders the collaboration tile image when provided via `item.image`, or a
- * clean dark gradient + concentric orbit-ring art background until an image
- * link is dropped into collaborations.js.
+ * Renders the collaboration poster in a dark-navy container with
+ * `object-fit: contain` so poster typography is never cropped, falling back
+ * to a dark gradient with orbit rings and partner initials if missing or broken.
  */
 export function CollaborationBanner({ item }) {
   const imageSrc = item.image || item.banner || null
   const [failed, setFailed] = useState(!imageSrc)
-  const partnerName = item.partners?.[0]
-  const altText = partnerName ? `${item.title} — ${partnerName}` : item.title
+  const partnerName = item.partners?.[0] || 'Community Partner'
+  const altText = `${item.title} — ${partnerName}`
+  const initials = communityInitials(partnerName)
+  const dims = IMAGE_DIMENSIONS[item.id] || { width: 800, height: 600 }
 
   useEffect(() => {
     setFailed(!imageSrc)
   }, [imageSrc])
 
+  const showFallback = failed || !imageSrc
+
   return (
-    <div className={`o-collab-media${failed ? ' is-placeholder' : ''}`}>
-      <div className="o-collab-orbit-art" aria-hidden="true">
-        <svg viewBox="0 0 220 220" focusable="false">
-          <circle cx="156" cy="56" r="102" className="o-collab-ring" />
-          <circle cx="156" cy="56" r="68" className="o-collab-ring is-dashed" />
-          <circle cx="156" cy="56" r="34" className="o-collab-ring" />
-          <circle cx="98" cy="92" r="4.5" className="o-collab-planet" />
-          <circle cx="192" cy="114" r="3" className="o-collab-planet is-soft" />
-        </svg>
-      </div>
-      {!failed && imageSrc && (
+    <div className={`o-collab-media${showFallback ? ' is-placeholder' : ''}`}>
+      {showFallback ? (
+        <div className="o-collab-fallback" aria-hidden="true">
+          <div className="o-collab-orbit-art">
+            <svg viewBox="0 0 220 220" focusable="false">
+              <circle cx="156" cy="56" r="102" className="o-collab-ring" />
+              <circle cx="156" cy="56" r="68" className="o-collab-ring is-dashed" />
+              <circle cx="156" cy="56" r="34" className="o-collab-ring" />
+              <circle cx="98" cy="92" r="4.5" className="o-collab-planet" />
+              <circle cx="192" cy="114" r="3" className="o-collab-planet is-soft" />
+            </svg>
+          </div>
+          <span className="o-collab-initials">{initials}</span>
+        </div>
+      ) : (
         <img
           src={imageSrc}
           alt={altText}
+          width={dims.width}
+          height={dims.height}
           loading="lazy"
-          referrerPolicy="no-referrer"
           decoding="async"
+          referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
         />
       )}
@@ -49,109 +71,203 @@ export function CollaborationBanner({ item }) {
   )
 }
 
-export function CollaborationCard({ item, featured = false }) {
+export function CollaborationCard({ item, isDuplicate = false }) {
   const announcement = validExternalUrl(item.announcementUrl)
   const href = announcement || COLLABORATIONS_FALLBACK_URL
   const date = item.dateLabel || formatCollaborationDate(item)
-  const titleId = `collab-${item.id}`
   const partnerName = item.partners?.[0] || 'Community Partner'
 
   return (
-    <article
-      className={`o-collab${featured ? ' is-featured' : ''}${item.groupedEvents ? ' is-grouped' : ''}`}
-      aria-labelledby={titleId}
+    <a
+      className="o-collab-card"
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-hidden={isDuplicate ? 'true' : undefined}
+      tabIndex={isDuplicate ? -1 : undefined}
     >
-      <div className="o-collab-link">
-        <CollaborationBanner item={item} />
-        <div className="o-collab-scrim" aria-hidden="true" />
-        <div className="o-collab-body">
-          <div className="o-collab-top">
-            <span className="o-collab-partner-pill">{partnerName}</span>
-            <span className="o-collab-date">{date || 'Date TBC'}</span>
-          </div>
+      <CollaborationBanner item={item} />
 
-          <div className="o-collab-bottom">
-            <div className="o-collab-title-row">
-              <h3 id={titleId} className="o-collab-title">{item.title}</h3>
-              <a
-                className="o-collab-post-link"
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`View post for ${item.title}`}
-              >
-                <span>View post</span>
-                <ArrowUpRight className="o-collab-arrow" size={15} strokeWidth={1.7} aria-hidden="true" />
-              </a>
-            </div>
+      <div className="o-collab-body">
+        <p className="o-collab-partner">{partnerName}</p>
+        <h3 className="o-collab-title">{item.title}</h3>
 
-            {item.groupedEvents && (
-              <ul className="o-collab-events" aria-label={`${item.title} collaborations`}>
-                {item.groupedEvents.map((event) => (
-                  <li key={event.id} className="o-collab-event-row">
-                    {event.announcementUrl ? (
-                      <a
-                        className="o-collab-event-link"
-                        href={event.announcementUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <span className="o-collab-event-name">{event.title}</span>
-                        <span className="o-collab-event-date">{event.date}</span>
-                      </a>
-                    ) : (
-                      <>
-                        <span className="o-collab-event-name">{event.title}</span>
-                        <span className="o-collab-event-date">{event.date}</span>
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+        <div className="o-collab-foot">
+          <span className="o-collab-date">{date || 'Date TBC'}</span>
+          <span className="o-collab-post-cue">
+            <span>View post</span>
+            <ArrowUpRight className="o-collab-arrow" size={14} strokeWidth={1.8} aria-hidden="true" />
+          </span>
         </div>
       </div>
-    </article>
+    </a>
   )
 }
 
-function groupCollaborations(items) {
-  const sorted = sortCollaborations(items)
-  const reactItems = sorted.filter((item) => !item.featured && item.partners?.[0] === 'React Hyderabad')
-  if (reactItems.length <= 1) return sorted
-
-  let insertedReactGroup = false
-  const grouped = []
-  for (const item of sorted) {
-    if (!item.featured && item.partners?.[0] === 'React Hyderabad') {
-      if (!insertedReactGroup) {
-        insertedReactGroup = true
-        grouped.push({
-          id: 'react-hyderabad',
-          title: 'React Hyderabad',
-          partners: ['React Hyderabad'],
-          dateLabel: '4 Collaborations',
-          image: reactItems.find((entry) => entry.image)?.image || null,
-          announcementUrl: reactItems.find((entry) => validExternalUrl(entry.announcementUrl))?.announcementUrl || null,
-          groupedEvents: reactItems.map((entry) => ({
-            id: entry.id,
-            title: entry.title,
-            date: formatCollaborationDate(entry) || 'Date TBC',
-            announcementUrl: validExternalUrl(entry.announcementUrl),
-          })),
-        })
-      }
-      continue
+function buildHalfTrackItems(items) {
+  const repeatCount = items.length < 6 ? Math.max(1, Math.ceil(6 / items.length)) : 1
+  const entries = []
+  for (let repeat = 0; repeat < repeatCount; repeat += 1) {
+    for (const item of items) {
+      entries.push({
+        item,
+        key: `${item.id}-r${repeat}`,
+        isClone: repeat > 0,
+      })
     }
-    grouped.push(item)
   }
-  return grouped
+  return entries
+}
+
+function MarqueeRow({ items, direction = 'left', rowLabel }) {
+  const trackRef = useRef(null)
+  const dragRef = useRef(null)
+  const resumeTimerRef = useRef(null)
+  const dragStateRef = useRef({
+    active: false,
+    locked: null,
+    startX: 0,
+    startY: 0,
+    startOffset: 0,
+    animX: 0,
+    currentOffset: 0,
+  })
+  const [touchPaused, setTouchPaused] = useState(false)
+
+  useEffect(() => () => {
+    if (resumeTimerRef.current) window.clearTimeout(resumeTimerRef.current)
+  }, [])
+
+  const halfEntries = buildHalfTrackItems(items)
+
+  const handleTouchStart = (event) => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return
+    }
+    const touch = event.touches?.[0]
+    if (!touch) return
+
+    if (resumeTimerRef.current) {
+      window.clearTimeout(resumeTimerRef.current)
+      resumeTimerRef.current = null
+    }
+    setTouchPaused(true)
+
+    let animX = 0
+    if (trackRef.current && typeof window !== 'undefined') {
+      const matrix = window.getComputedStyle(trackRef.current).transform
+      if (matrix && matrix !== 'none') {
+        const parsed = new DOMMatrix(matrix)
+        animX = parsed.m41 || 0
+      }
+    }
+
+    dragStateRef.current = {
+      active: true,
+      locked: null,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startOffset: dragStateRef.current.currentOffset,
+      animX,
+      currentOffset: dragStateRef.current.currentOffset,
+    }
+  }
+
+  const handleTouchMove = (event) => {
+    const state = dragStateRef.current
+    if (!state.active) return
+    const touch = event.touches?.[0]
+    if (!touch) return
+
+    const dx = touch.clientX - state.startX
+    const dy = touch.clientY - state.startY
+
+    if (state.locked === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+      state.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+    }
+
+    if (state.locked !== 'x') return
+
+    const halfWidth = trackRef.current ? trackRef.current.offsetWidth / 2 : 0
+    let nextOffset = state.startOffset + dx
+
+    if (halfWidth > 0) {
+      let total = state.animX + nextOffset
+      while (total > 0) {
+        nextOffset -= halfWidth
+        total -= halfWidth
+      }
+      while (total < -halfWidth) {
+        nextOffset += halfWidth
+        total += halfWidth
+      }
+    }
+
+    state.currentOffset = nextOffset
+    if (dragRef.current) {
+      dragRef.current.style.transform = `translate3d(${nextOffset}px, 0, 0)`
+    }
+  }
+
+  const handleTouchEnd = () => {
+    dragStateRef.current.active = false
+    dragStateRef.current.locked = null
+    if (resumeTimerRef.current) window.clearTimeout(resumeTimerRef.current)
+    resumeTimerRef.current = window.setTimeout(() => {
+      setTouchPaused(false)
+    }, 2000)
+  }
+
+  return (
+    <div
+      className={`o-collab-row is-${direction}${touchPaused ? ' is-touch-paused' : ''}`}
+      role="region"
+      aria-label={rowLabel}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+    >
+      <div ref={dragRef} className="o-collab-drag">
+        <div
+          ref={trackRef}
+          className="o-collab-track"
+          style={{ '--collab-cards': halfEntries.length }}
+        >
+          {[0, 1].map((copyIndex) => {
+            const isSecondHalf = copyIndex === 1
+            return (
+              <ul
+                key={copyIndex}
+                className={`o-collab-group${isSecondHalf ? ' is-clone' : ''}`}
+                aria-hidden={isSecondHalf ? 'true' : undefined}
+              >
+                {halfEntries.map(({ item, key, isClone }) => {
+                  const duplicate = isSecondHalf || isClone
+                  return (
+                    <li
+                      key={`${copyIndex}-${key}`}
+                      className={`o-collab-item${duplicate ? ' is-clone' : ''}`}
+                      aria-hidden={duplicate ? 'true' : undefined}
+                    >
+                      <CollaborationCard item={item} isDuplicate={duplicate} />
+                    </li>
+                  )
+                })}
+              </ul>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export function CollaborationsSection({ items = collaborations }) {
   const sectionRef = useRef(null)
-  const sorted = groupCollaborations(items)
+  useOffscreenPause(sectionRef)
+  const sorted = sortCollaborations(items)
 
   useGSAP(() => {
     if (sorted.length === 0) return undefined
@@ -170,25 +286,14 @@ export function CollaborationsSection({ items = collaborations }) {
           once: true,
         },
       })
-
-      ScrollTrigger.batch('.o-collab-bento > li', {
-        start: 'top 88%',
-        once: true,
-        onEnter: (batch) => {
-          gsap.from(batch, {
-            y: 22,
-            opacity: 0,
-            duration: 0.58,
-            stagger: 0.08,
-            ease: 'power3.out',
-            clearProps: 'transform,opacity',
-          })
-        },
-      })
     })
   }, { dependencies: [sorted.length], scope: sectionRef })
 
   if (sorted.length === 0) return null
+
+  const useTwoRows = sorted.length >= 6
+  const rowOneItems = useTwoRows ? sorted.filter((_, idx) => idx % 2 === 0) : sorted
+  const rowTwoItems = useTwoRows ? sorted.filter((_, idx) => idx % 2 === 1) : []
 
   return (
     <section
@@ -204,26 +309,24 @@ export function CollaborationsSection({ items = collaborations }) {
             Better Things Happen <em>Together.</em>
           </h2>
           <p className="orb-editorial-sub">
-            Partnering with Hyderabad’s active developer and student communities.
+            Partnering with Hyderabad’s developer and student communities.
           </p>
         </header>
+      </div>
 
-        <ul className="o-collab-bento">
-          {sorted.map((item) => (
-            <li
-              key={item.id}
-              className={
-                item.featured
-                  ? 'is-featured'
-                  : item.groupedEvents
-                    ? 'is-grouped'
-                    : undefined
-              }
-            >
-              <CollaborationCard item={item} featured={Boolean(item.featured)} />
-            </li>
-          ))}
-        </ul>
+      <div className="o-collab-marquee">
+        <MarqueeRow
+          items={rowOneItems}
+          direction="left"
+          rowLabel="Community collaborations"
+        />
+        {useTwoRows && (
+          <MarqueeRow
+            items={rowTwoItems}
+            direction="right"
+            rowLabel="More community collaborations"
+          />
+        )}
       </div>
     </section>
   )

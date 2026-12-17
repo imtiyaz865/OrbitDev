@@ -24,7 +24,11 @@ const IMAGE_META_FIELDS = 'image_url_400,image_url_800,image_url_1200,image_blur
 const BASE_DETAIL_FIELDS = 'id,slug,name,description,event_type,tags,start_at,end_at,start_date,start_time,end_time,timezone,attendance_mode,venue_name,address,city,online_details,organizer_name,organizer_website,organizer_logo_url,community_id,speakers,agenda_items,sponsors,registration_url,registration_fee_type,registration_amount,registration_currency,registration_deadline,registration_status,banner_url,source_url'
 
 function isMissingColumnError(error) {
-  return error?.code === '42703' || /column .* does not exist/i.test(error?.message || '')
+  const message = error?.message || ''
+  return error?.code === '42703'
+    || error?.code === 'PGRST204'
+    || /column .* does not exist/i.test(message)
+    || /could not find the ['"]?[^'"]+['"]? column/i.test(message)
 }
 
 function isSaturdayToSunday(start, end) {

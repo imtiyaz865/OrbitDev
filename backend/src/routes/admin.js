@@ -84,13 +84,52 @@ const REFRESH_TRACKING_COLUMNS = [
 ]
 
 function isMissingImageColumnError(error) {
-  return error?.code === '42703' || /column .* does not exist/i.test(error?.message || '')
+  const message = error?.message || ''
+  return error?.code === '42703'
+    || error?.code === 'PGRST204'
+    || /column .* does not exist/i.test(message)
+    || /could not find the ['"]?[^'"]+['"]? column/i.test(message)
 }
 
-function stripImageMetadataColumns(row) {
+function extractMissingColumnName(error) {
+  const message = error?.message || ''
+  const pgrstMatch = message.match(/Could not find the ['"]([^'"]+)['"] column/i)
+  if (pgrstMatch) return pgrstMatch[1]
+  const pgMatch = message.match(/column\s+(?:"?[a-z0-9_]+"?\.)?"?([a-z0-9_]+)"?\s+(?:of relation\s+"?[a-z0-9_]+"?\s+)?does not exist/i)
+  return pgMatch ? pgMatch[1] : null
+}
+
+function stripMissingColumnsForError(row, error) {
+  const missingColumn = extractMissingColumnName(error)
   const copy = { ...row }
-  for (const col of [...EVENT_IMAGE_COLUMNS, ...REFRESH_TRACKING_COLUMNS]) delete copy[col]
-  return copy
+  let stripped = false
+  if (missingColumn && EVENT_IMAGE_COLUMNS.includes(missingColumn)) {
+    for (const col of EVENT_IMAGE_COLUMNS) {
+      if (Object.hasOwn(copy, col)) {
+        delete copy[col]
+        stripped = true
+      }
+    }
+  } else if (missingColumn && REFRESH_TRACKING_COLUMNS.includes(missingColumn)) {
+    for (const col of REFRESH_TRACKING_COLUMNS) {
+      if (Object.hasOwn(copy, col)) {
+        delete copy[col]
+        stripped = true
+      }
+    }
+  } else if (missingColumn && Object.hasOwn(copy, missingColumn)) {
+    delete copy[missingColumn]
+    stripped = true
+  }
+  if (!stripped) {
+    for (const col of [...EVENT_IMAGE_COLUMNS, ...REFRESH_TRACKING_COLUMNS]) {
+      if (Object.hasOwn(copy, col)) {
+        delete copy[col]
+        stripped = true
+      }
+    }
+  }
+  return { row: copy, stripped }
 }
 
 function normalizeTrackableValue(field, value) {
@@ -104,25 +143,33 @@ function normalizeTrackableValue(field, value) {
 }
 
 async function insertEventWithColumnFallback(supabase, fields) {
-  let result = await supabase.from('events').insert(fields).select().single()
-  if (result.error && isMissingImageColumnError(result.error)) {
-    result = await supabase.from('events').insert(stripImageMetadataColumns(fields)).select().single()
+  let payload = fields
+  let result = await supabase.from('events').insert(payload).select().single()
+  for (let attempt = 0; attempt < 2 && result.error && isMissingImageColumnError(result.error); attempt += 1) {
+    const { row, stripped } = stripMissingColumnsForError(payload, result.error)
+    if (!stripped) break
+    payload = row
+    result = await supabase.from('events').insert(payload).select().single()
   }
   return result
 }
 
 async function updateEventWithColumnFallback(supabase, id, updates) {
+  let payload = updates
   let result = await supabase
     .from('events')
-    .update(updates)
+    .update(payload)
     .eq('id', id)
     .is('deleted_at', null)
     .select()
     .maybeSingle()
-  if (result.error && isMissingImageColumnError(result.error)) {
+  for (let attempt = 0; attempt < 2 && result.error && isMissingImageColumnError(result.error); attempt += 1) {
+    const { row, stripped } = stripMissingColumnsForError(payload, result.error)
+    if (!stripped) break
+    payload = row
     result = await supabase
       .from('events')
-      .update(stripImageMetadataColumns(updates))
+      .update(payload)
       .eq('id', id)
       .is('deleted_at', null)
       .select()
@@ -456,10 +503,14 @@ adminRouter.patch('/events/:id', async (request, response) => {
     if (unlockFields.length > 0 || Object.hasOwn(updates, 'manually_edited_fields') || manualSet.size > 0) {
       prepared.updates.manually_edited_fields = [...manualSet]
     }
+    const hasImageColumns = Object.hasOwn(current, 'image_url_400')
     if (Object.hasOwn(prepared.updates, 'banner_url')) {
       if (!prepared.updates.banner_url) {
-        clearEventImageMetadata(prepared.updates)
-      } else if (prepared.updates.banner_url !== current.banner_url || !current.image_url_400) {
+        if (hasImageColumns) clearEventImageMetadata(prepared.updates)
+      } else if (
+        prepared.updates.banner_url !== current.banner_url
+        || (hasImageColumns && !current.image_url_400)
+      ) {
         await hostExternalBannerIfNeeded(supabase, prepared.updates, {
           slugHint: prepared.updates.slug || current.slug || current.name || current.id,
         })

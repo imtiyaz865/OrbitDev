@@ -1,17 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import {
-  ArrowLeft,
-  ArrowRight,
-} from 'lucide-react'
+import { lazy, Suspense, useRef } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { EventBanner } from '../components/EventBanner.jsx'
-import { collaborations, formatCollaborationDate, sortCollaborations } from '../data/collaborations.js'
+import { EventCategories } from '../components/EventCategories.jsx'
 import { useOffscreenPause } from '../hooks/useOffscreenPause.js'
 import { useWeekendEvents } from '../hooks/useWeekendEvents.js'
 import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
 import { siteJsonLd, useSeo } from '../seo/useSeo.js'
-import { eventDateInIndia, formatEventTimeInIndia, formatIndiaDate } from '../utils/times.js'
-import { formatWeekendRange, getNextWeekend, localDateString, shiftWeekend } from '../utils/weekends.js'
+import { getNextWeekend } from '../utils/weekends.js'
 import { gsap, ScrollTrigger, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 const OrbitDiscovery = lazy(() => import('../components/OrbitDiscovery.jsx').then((m) => ({ default: m.OrbitDiscovery })))
@@ -20,43 +15,6 @@ const AboutSection = lazy(() => import('../components/AboutSection.jsx'))
 const TeamSection = lazy(() => import('../components/AboutSection.jsx').then((m) => ({ default: m.TeamSection })))
 const CollaborationsSection = lazy(() => import('../components/Collaborations.jsx').then((m) => ({ default: m.CollaborationsSection })))
 const ChooseOrbitCta = lazy(() => import('../components/ChooseOrbitCta.jsx').then((m) => ({ default: m.ChooseOrbitCta })))
-
-function formatPosterDayMonth(dateString) {
-  if (!dateString) return 'THIS WKND'
-  return formatIndiaDate(dateString, { day: 'numeric', month: 'short' }).toUpperCase()
-}
-
-function formatPosterWeekend(weekend) {
-  const start = localDateString(weekend.start)
-  const end = localDateString(weekend.end)
-  const startDay = formatIndiaDate(start, { day: 'numeric' })
-  const endParts = formatIndiaDate(end, { day: 'numeric', month: 'short' }).toUpperCase()
-  return startDay && endParts ? `${startDay}–${endParts}` : formatWeekendRange(weekend).toUpperCase()
-}
-
-function formatPosterMeta(event) {
-  const dateKey = eventDateInIndia(event)
-  const day = dateKey ? formatIndiaDate(dateKey, { weekday: 'short' }) : ''
-  const time = formatEventTimeInIndia(event).replace(/^0/, '')
-  const place = event.venue || event.area || event.city || 'Hyderabad'
-  return [day, time, place].filter(Boolean).join(' · ')
-}
-
-function PosterOrbitArt({ variant = 0 }) {
-  const accents = ['#55D6DF', '#2563EB', '#91E9DF', '#45BBD0']
-  const dotColor = accents[variant % accents.length]
-  return (
-    <div className={`orb-poster-art is-v${variant % 4}`} aria-hidden="true">
-      <svg viewBox="0 0 240 240" focusable="false">
-        <circle cx="176" cy="54" r="98" className="orb-poster-ring" />
-        <circle cx="176" cy="54" r="64" className="orb-poster-ring is-dashed" />
-        <circle cx="176" cy="54" r="32" className="orb-poster-ring" />
-        <circle cx="118" cy="86" r="4" fill={dotColor} />
-        <circle cx="204" cy="112" r="2.5" fill="#F5F7FA" fillOpacity="0.65" />
-      </svg>
-    </div>
-  )
-}
 
 const GALAXY_COLORS = ['#F5F7FA', '#F5F7FA', '#F5F7FA', '#E2ECFF', '#A4AFCA', '#91E9DF']
 
@@ -227,103 +185,15 @@ export function HomePage() {
   useSeo({ path: '/', jsonLd: siteJsonLd() })
 
   const weekend = getNextWeekend()
-  const nextWeekend = shiftWeekend(weekend, 1)
-  const nextWeekendSlug = localDateString(nextWeekend.start)
-
   const { events, loading, error } = useWeekendEvents(weekend)
-  const railEvents = events.slice(0, 6)
-  const fallbackCollabs = sortCollaborations(collaborations).slice(0, 3)
-  const totalRailCards = loading
-    ? 3
-    : !error && railEvents.length > 0
-      ? railEvents.length
-      : 1 + fallbackCollabs.length
 
   const pageRef = useRef(null)
   const heroRef = useRef(null)
   const marqueeRef = useRef(null)
-  const railRef = useRef(null)
   const { skipInitialPageMotion } = usePageTransition()
   const enteredViaTransitionRef = useRef(skipInitialPageMotion)
   useOffscreenPause(heroRef)
   useOffscreenPause(marqueeRef)
-  const dragStateRef = useRef({ active: false, startX: 0, scrollLeft: 0, moved: false })
-  const [activeSlide, setActiveSlide] = useState(1)
-
-  useEffect(() => {
-    setActiveSlide(1)
-  }, [totalRailCards, loading])
-
-  const handleRailScroll = () => {
-    const rail = railRef.current
-    if (!rail) return
-    const firstCard = rail.querySelector('.orb-poster-card')
-    if (!firstCard) return
-    const step = firstCard.getBoundingClientRect().width + 16
-    if (step <= 0) return
-    const maxScroll = rail.scrollWidth - rail.clientWidth
-    if (maxScroll > 0 && rail.scrollLeft >= maxScroll - 8) {
-      setActiveSlide(totalRailCards)
-      return
-    }
-    const index = Math.min(totalRailCards, Math.max(1, Math.round(rail.scrollLeft / step) + 1))
-    setActiveSlide(index)
-  }
-
-  const scrollRailBy = (direction) => {
-    const rail = railRef.current
-    if (!rail) return
-    const firstCard = rail.querySelector('.orb-poster-card')
-    const step = firstCard ? firstCard.getBoundingClientRect().width + 16 : 296
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    rail.scrollBy({
-      left: direction * step,
-      behavior: reduced ? 'auto' : 'smooth',
-    })
-  }
-
-  const handleRailPointerDown = (event) => {
-    if (event.pointerType !== 'mouse' || event.button !== 0 || !railRef.current) return
-    dragStateRef.current = {
-      active: true,
-      startX: event.clientX,
-      scrollLeft: railRef.current.scrollLeft,
-      moved: false,
-    }
-    railRef.current.classList.add('is-dragging')
-  }
-
-  const handleRailPointerMove = (event) => {
-    const state = dragStateRef.current
-    if (!state.active || !railRef.current) return
-    const dx = event.clientX - state.startX
-    if (Math.abs(dx) > 5) {
-      state.moved = true
-      railRef.current.dataset.dragMoved = 'true'
-    }
-    railRef.current.scrollLeft = state.scrollLeft - dx
-  }
-
-  const handleRailPointerEnd = () => {
-    if (!dragStateRef.current.active) return
-    dragStateRef.current.active = false
-    railRef.current?.classList.remove('is-dragging')
-    if (dragStateRef.current.moved && railRef.current) {
-      const rail = railRef.current
-      window.requestAnimationFrame(() => {
-        delete rail.dataset.dragMoved
-      })
-    }
-  }
-
-  const handleRailClickCapture = (event) => {
-    if (dragStateRef.current.moved) {
-      event.preventDefault()
-      event.stopPropagation()
-      dragStateRef.current.moved = false
-      if (railRef.current) delete railRef.current.dataset.dragMoved
-    }
-  }
 
   useGSAP(() => {
     return runWithMotion(({ motion, desktopMotion }) => {
@@ -395,24 +265,6 @@ export function HomePage() {
         duration: 0.6,
         clearProps: 'opacity',
         scrollTrigger: { trigger: '.orb-marquee', start: 'top 92%', once: true },
-      })
-
-      // A. Weekend Discovery poster rail
-      gsap.from('#weekend-list .orb-editorial-head > *', {
-        y: 16,
-        opacity: 0,
-        duration: 0.55,
-        stagger: 0.06,
-        clearProps: 'transform,opacity',
-        scrollTrigger: { trigger: '#weekend-list', start: 'top 86%', once: true },
-      })
-      gsap.from('.orb-poster-card', {
-        y: 22,
-        opacity: 0,
-        duration: 0.58,
-        stagger: 0.08,
-        clearProps: 'transform,opacity',
-        scrollTrigger: { trigger: '.orb-poster-rail', start: 'top 86%', once: true },
       })
 
       // D. Who It's For expanding panels
@@ -520,167 +372,13 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* A. Weekend Discovery — Poster Cards Snap Rail */}
-      <section className="orb-band orb-band-events" id="weekend-list" aria-labelledby="weekend-title">
-        <div className="o-wrap">
-          <div className="orb-editorial-head is-split">
-            <div>
-              <p className="orb-eyebrow is-accent">Weekend Discovery · {formatWeekendRange(weekend)}</p>
-              <h2 id="weekend-title" className="orb-editorial-h2">
-                This Weekend in <em>Hyderabad.</em>
-              </h2>
-              <p className="orb-editorial-sub">
-                Curated meetups, hackathons, and workshops across the city.
-              </p>
-            </div>
-
-            <div className="orb-rail-controls">
-              <div className="orb-rail-nav" aria-label="Events slider controls">
-                <span className="orb-rail-counter" aria-live="polite">
-                  {String(activeSlide).padStart(2, '0')} / {String(totalRailCards).padStart(2, '0')}
-                </span>
-                <button
-                  type="button"
-                  className="orb-rail-btn"
-                  onClick={() => scrollRailBy(-1)}
-                  disabled={activeSlide <= 1}
-                  aria-label="Previous event"
-                >
-                  <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="orb-rail-btn"
-                  onClick={() => scrollRailBy(1)}
-                  disabled={activeSlide >= totalRailCards}
-                  aria-label="Next event"
-                >
-                  <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
-
-              <Link className="o-link" to="/events">
-                Full weekend guide <ArrowRight size={15} strokeWidth={1.7} aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-        </div>
-
-        <div
-          ref={railRef}
-          className="orb-poster-rail"
-          onScroll={handleRailScroll}
-          onPointerDown={handleRailPointerDown}
-          onPointerMove={handleRailPointerMove}
-          onPointerUp={handleRailPointerEnd}
-          onPointerCancel={handleRailPointerEnd}
-          onPointerLeave={handleRailPointerEnd}
-          onClickCapture={handleRailClickCapture}
-        >
-          <div className="orb-poster-track">
-            {loading ? (
-              [0, 1, 2].map((idx) => (
-                <div key={idx} className="orb-poster-card is-skeleton" aria-hidden="true">
-                  <div className="orb-poster-media">
-                    <PosterOrbitArt variant={idx} />
-                  </div>
-                  <div className="orb-poster-info">
-                    <div className="orb-poster-meta-row">
-                      <span className="orb-poster-date-pill">{formatPosterWeekend(weekend)}</span>
-                      <span className="orb-poster-format">Loading</span>
-                    </div>
-                    <p className="orb-poster-title">Loading weekend events…</p>
-                  </div>
-                </div>
-              ))
-            ) : !error && railEvents.length > 0 ? (
-              railEvents.map((event, idx) => {
-                const dateLabel = formatPosterDayMonth(eventDateInIndia(event))
-                const hoverSummary = formatPosterMeta(event)
-                return (
-                  <Link
-                    key={event.id || event.slug}
-                    to={`/events/${event.slug}`}
-                    className="orb-poster-card"
-                    title={hoverSummary}
-                    draggable={false}
-                  >
-                    <div className="orb-poster-media">
-                      {event.banner_url || event.image_url_400 ? (
-                        <EventBanner
-                          event={event}
-                          alt={event.name ? `${event.name} poster` : ''}
-                          sizes="(max-width: 767px) 82vw, 280px"
-                          priority={idx < 4}
-                          frameRatio={4 / 5}
-                          fallback={<PosterOrbitArt variant={idx} />}
-                        />
-                      ) : (
-                        <PosterOrbitArt variant={idx} />
-                      )}
-                    </div>
-                    <div className="orb-poster-info">
-                      <div className="orb-poster-meta-row">
-                        <span className="orb-poster-date-pill">{dateLabel}</span>
-                        <span className="orb-poster-format">{event.event_type || 'Event'}</span>
-                      </div>
-                      <h3 className="orb-poster-title">{event.name || 'Untitled event'}</h3>
-                    </div>
-                  </Link>
-                )
-              })
-            ) : (
-              <>
-                <Link
-                  to={`/events?weekend=${nextWeekendSlug}`}
-                  className="orb-poster-card"
-                  title="Saturday & Sunday · Hyderabad"
-                  draggable={false}
-                >
-                  <div className="orb-poster-media">
-                    <PosterOrbitArt variant={0} />
-                  </div>
-                  <div className="orb-poster-info">
-                    <div className="orb-poster-meta-row">
-                      <span className="orb-poster-date-pill">{formatPosterWeekend(nextWeekend)}</span>
-                      <span className="orb-poster-format">Guide</span>
-                    </div>
-                    <h3 className="orb-poster-title">Upcoming Weekend Schedule</h3>
-                  </div>
-                </Link>
-                {fallbackCollabs.map((collab, idx) => {
-                  const dateText = formatCollaborationDate(collab)
-                  const shortDate = collab.startDate
-                    ? formatPosterDayMonth(collab.startDate)
-                    : 'HYDERABAD'
-                  return (
-                    <a
-                      key={collab.id}
-                      href={collab.announcementUrl || 'https://www.linkedin.com/company/theorbitcommunity/posts/'}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="orb-poster-card"
-                      title={[dateText || 'Hyderabad', collab.partners[0]].join(' · ')}
-                      draggable={false}
-                    >
-                      <div className="orb-poster-media">
-                        <PosterOrbitArt variant={idx + 1} />
-                      </div>
-                      <div className="orb-poster-info">
-                        <div className="orb-poster-meta-row">
-                          <span className="orb-poster-date-pill">{shortDate}</span>
-                          <span className="orb-poster-format">Partner</span>
-                        </div>
-                        <h3 className="orb-poster-title">{collab.title}</h3>
-                      </div>
-                    </a>
-                  )
-                })}
-              </>
-            )}
-          </div>
-        </div>
-      </section>
+      {/* A. Event Categories — Editorial Index */}
+      <EventCategories
+        weekend={weekend}
+        initialEvents={events}
+        initialLoading={loading}
+        initialError={error}
+      />
 
       <Suspense fallback={null}>
         {/* B. Interactive Orbit Experience */}

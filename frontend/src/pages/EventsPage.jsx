@@ -9,6 +9,7 @@ import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
 import { api } from '../services/api.js'
 import { useSeo } from '../seo/useSeo.js'
 import { formatIndiaDate } from '../utils/times.js'
+import { eventCategoryName, findMatchingCategory } from '../utils/eventCategory.js'
 import { formatWeekendRange, getNextWeekend, localDateString, shiftWeekend } from '../utils/weekends.js'
 import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
@@ -46,6 +47,7 @@ export function EventsPage() {
   const indicatorRef = useRef(null)
   const prevWeekendKeyRef = useRef(null)
   const lastScrolledWeekendRef = useRef(null)
+  const appliedCategoryKeyRef = useRef(null)
 
   const { skipInitialPageMotion } = usePageTransition()
   const enteredViaTransitionRef = useRef(skipInitialPageMotion)
@@ -54,6 +56,7 @@ export function EventsPage() {
   const current = getNextWeekend()
   const currentKey = localDateString(current.start)
   const weekendParam = searchParams.get('weekend')
+  const categoryParam = searchParams.get('category')
   const weekend = useMemo(
     () => weekendFromParam(weekendParam, getNextWeekend()),
     // currentKey changes when the calendar rolls over to a new weekend.
@@ -203,15 +206,27 @@ export function EventsPage() {
   const categories = useMemo(() => {
     const set = new Set()
     for (const ev of events) {
-      const cat = ev.event_type?.trim() || 'Tech event'
-      set.add(cat)
+      set.add(eventCategoryName(ev))
     }
     return ['All', ...[...set].sort((a, b) => a.localeCompare(b))]
   }, [events])
 
+  // Activate the matching category pill when navigating with ?category=...
+  useEffect(() => {
+    if (loading || error) return
+    const queryKey = `${weekendKey}::${categoryParam || ''}`
+    if (appliedCategoryKeyRef.current === queryKey) return
+    appliedCategoryKeyRef.current = queryKey
+    if (!categoryParam) return
+    const matched = findMatchingCategory(categoryParam, categories)
+    if (matched) {
+      setCategoryFilter(matched)
+    }
+  }, [loading, error, weekendKey, categoryParam, categories])
+
   const filteredEvents = useMemo(() => {
     if (categoryFilter === 'All') return events
-    return events.filter((ev) => (ev.event_type?.trim() || 'Tech event') === categoryFilter)
+    return events.filter((ev) => eventCategoryName(ev) === categoryFilter)
   }, [events, categoryFilter])
 
   // Find next weekend with events for the empty state CTA.
