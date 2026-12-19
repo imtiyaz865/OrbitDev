@@ -96,6 +96,16 @@ export const adminApi = {
   createCommunity: (community) => request('/admin/communities', { method: 'POST', body: JSON.stringify(community) }),
   updateCommunity: (id, community) => request(`/admin/communities/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(community) }),
   deleteCommunity: (id) => request(`/admin/communities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getVenues: (signal) => request('/admin/venues', { signal }),
+  getCollaborations: (signal) => request('/admin/collaborations', { signal }),
+  importDefaultCollaborations: () => request('/admin/collaborations/import-defaults', { method: 'POST' }),
+  createCollaboration: (payload) => request('/admin/collaborations', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCollaboration: (id, payload) => request(`/admin/collaborations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteCollaboration: (id) => request(`/admin/collaborations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadCollaborationImage: ({ dataUrl, nameHint }) => request('/admin/collaborations/image', {
+    method: 'POST',
+    body: JSON.stringify({ data_url: dataUrl, name_hint: nameHint }),
+  }),
   uploadCommunityLogo: ({ dataUrl, nameHint }) => request('/admin/communities/logo', {
     method: 'POST',
     body: JSON.stringify({ data_url: dataUrl, name_hint: nameHint }),

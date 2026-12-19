@@ -68,6 +68,19 @@ export function CommunityFormFields({
             placeholder="https://linkedin.com/company/... or website"
           />
         </label>
+
+        <label className="admin-field">
+          Type
+          <select
+            disabled={disabled}
+            value={values.audience_type || ''}
+            onChange={(event) => onChange({ ...values, audience_type: event.target.value || null })}
+          >
+            <option value="">Not set</option>
+            <option value="student">Student community</option>
+            <option value="professional">Working professionals</option>
+          </select>
+        </label>
       </div>
 
       <div className="community-logo-row">

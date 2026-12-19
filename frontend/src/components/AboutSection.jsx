@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useMobileStickyStack } from '../hooks/useMobileStickyStack.js'
 import { Linkedin } from 'lucide-react'
 import {
   STORY_METRICS,
@@ -19,6 +20,44 @@ function reportMissingTeamPhoto(member) {
 
 function TeamPortrait({ member }) {
   const [failed, setFailed] = useState(!member.photo)
+
+  const whatRef = useRef(null)
+  const pillarRefs = useRef([])
+  useMobileStickyStack(whatRef, pillarRefs)
+
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion || !whatRef.current) return undefined
+      const items = [...whatRef.current.querySelectorAll('.orb-pillar-row')]
+      const bodies = items.map((el) => el.querySelector('.orb-pillar-desc')).filter(Boolean)
+      if (bodies.length <= 1) return undefined
+
+      gsap.set(bodies.slice(1), { height: 0, opacity: 0, overflow: 'hidden' })
+      gsap.set(bodies[0], { height: 'auto', opacity: 1, overflow: 'hidden' })
+
+      const tl = gsap.timeline({
+        scrollTrigger: {
+          trigger: whatRef.current,
+          start: 'top 14%',
+          end: () => `+=${items.length * 260}`,
+          pin: true,
+          scrub: 1,
+          anticipatePin: 1,
+          invalidateOnRefresh: true,
+        },
+      })
+
+      for (let i = 0; i < bodies.length - 1; i += 1) {
+        tl.to(bodies[i], { height: 0, opacity: 0, duration: 0.5, ease: 'power2.inOut' })
+          .to(bodies[i + 1], { height: 'auto', opacity: 1, duration: 0.5, ease: 'power2.inOut' }, '<0.15')
+      }
+
+      return () => {
+        tl.scrollTrigger?.kill()
+        tl.kill()
+      }
+    })
+  }, { scope: whatRef })
 
   return (
     <div className="orb-team-media">
@@ -151,6 +190,44 @@ export default function AboutSection() {
     return () => observer.disconnect()
   }, [])
 
+  const whatRef = useRef(null)
+  const pillarRefs = useRef([])
+  useMobileStickyStack(whatRef, pillarRefs)
+
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion || !whatRef.current) return undefined
+      const items = [...whatRef.current.querySelectorAll('.orb-pillar-row')]
+      const bodies = items.map((el) => el.querySelector('.orb-pillar-desc')).filter(Boolean)
+      if (bodies.length <= 1) return undefined
+
+      gsap.set(bodies.slice(1), { height: 0, opacity: 0, overflow: 'hidden' })
+      gsap.set(bodies[0], { height: 'auto', opacity: 1, overflow: 'hidden' })
+
+      const tl = gsap.timeline({
+        scrollTrigger: {
+          trigger: whatRef.current,
+          start: 'top 14%',
+          end: () => `+=${items.length * 260}`,
+          pin: true,
+          scrub: 1,
+          anticipatePin: 1,
+          invalidateOnRefresh: true,
+        },
+      })
+
+      for (let i = 0; i < bodies.length - 1; i += 1) {
+        tl.to(bodies[i], { height: 0, opacity: 0, duration: 0.5, ease: 'power2.inOut' })
+          .to(bodies[i + 1], { height: 'auto', opacity: 1, duration: 0.5, ease: 'power2.inOut' }, '<0.15')
+      }
+
+      return () => {
+        tl.scrollTrigger?.kill()
+        tl.kill()
+      }
+    })
+  }, { scope: whatRef })
+
   return (
     <>
       {/* E. About + Giant Stats */}
@@ -218,8 +295,13 @@ export default function AboutSection() {
           </header>
 
           <ol className="orb-pillar-list">
-            {WHAT_WE_DO.map((item) => (
-              <li key={item.num} className="orb-pillar-row">
+            {WHAT_WE_DO.map((item, idx) => (
+              <li
+                key={item.num}
+                ref={(el) => { pillarRefs.current[idx] = el }}
+                className="orb-pillar-row"
+                style={{ '--i': idx }}
+              >
                 <div className="orb-pillar-row-inner">
                   <div className="orb-pillar-numeral-wrap" aria-hidden="true">
                     <span className="orb-pillar-numeral-glow" />
@@ -269,6 +351,44 @@ export function TeamSection() {
     },
     { scope: teamRef },
   )
+
+  const whatRef = useRef(null)
+  const pillarRefs = useRef([])
+  useMobileStickyStack(whatRef, pillarRefs)
+
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion || !whatRef.current) return undefined
+      const items = [...whatRef.current.querySelectorAll('.orb-pillar-row')]
+      const bodies = items.map((el) => el.querySelector('.orb-pillar-desc')).filter(Boolean)
+      if (bodies.length <= 1) return undefined
+
+      gsap.set(bodies.slice(1), { height: 0, opacity: 0, overflow: 'hidden' })
+      gsap.set(bodies[0], { height: 'auto', opacity: 1, overflow: 'hidden' })
+
+      const tl = gsap.timeline({
+        scrollTrigger: {
+          trigger: whatRef.current,
+          start: 'top 14%',
+          end: () => `+=${items.length * 260}`,
+          pin: true,
+          scrub: 1,
+          anticipatePin: 1,
+          invalidateOnRefresh: true,
+        },
+      })
+
+      for (let i = 0; i < bodies.length - 1; i += 1) {
+        tl.to(bodies[i], { height: 0, opacity: 0, duration: 0.5, ease: 'power2.inOut' })
+          .to(bodies[i + 1], { height: 'auto', opacity: 1, duration: 0.5, ease: 'power2.inOut' }, '<0.15')
+      }
+
+      return () => {
+        tl.scrollTrigger?.kill()
+        tl.kill()
+      }
+    })
+  }, { scope: whatRef })
 
   return (
     <section

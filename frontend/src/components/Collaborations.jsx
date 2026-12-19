@@ -7,6 +7,7 @@ import {
   formatCollaborationDate,
   sortCollaborations,
 } from '../data/collaborations.js'
+import { api } from '../services/api.js'
 import { useOffscreenPause } from '../hooks/useOffscreenPause.js'
 import { communityInitials } from '../utils/communityLogo.js'
 import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
@@ -74,7 +75,7 @@ export function CollaborationBanner({ item }) {
 export function CollaborationCard({ item, isDuplicate = false }) {
   const announcement = validExternalUrl(item.announcementUrl)
   const href = announcement || COLLABORATIONS_FALLBACK_URL
-  const date = item.dateLabel || formatCollaborationDate(item)
+  const date = formatCollaborationDate(item)
   const partnerName = item.partners?.[0] || 'Community Partner'
 
   return (
@@ -264,30 +265,69 @@ function MarqueeRow({ items, direction = 'left', rowLabel }) {
   )
 }
 
+function normalizeApiCollaboration(row) {
+  return {
+    id: row.id,
+    title: row.event_name || '',
+    partners: row.community_name ? [row.community_name] : [],
+    startDate: row.event_date || null,
+    endDate: row.event_end_date || null,
+    dateLabel: row.date_label || null,
+    // Use image_url exactly as saved; never match a hardcoded path by name.
+    image: row.image_url || null,
+    banner: row.image_url || null,
+    announcementUrl: row.post_url || null,
+    sort_order: row.sort_order ?? null,
+  }
+}
+
 export function CollaborationsSection({ items = collaborations }) {
+  const [liveItems, setLiveItems] = useState(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.getCollaborations(controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const rows = Array.isArray(res) ? res : Array.isArray(res?.collaborations) ? res.collaborations : []
+        if (!rows.length) {
+          console.warn('[collaborations] API returned no posts; using hardcoded fallback data.')
+          setLiveItems(null)
+          return
+        }
+        setLiveItems(rows.map(normalizeApiCollaboration))
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || err?.name === 'AbortError') return
+        console.warn('[collaborations] Could not load API posts; using hardcoded fallback data.', err)
+        setLiveItems(null)
+      })
+    return () => controller.abort()
+  }, [])
   const sectionRef = useRef(null)
   useOffscreenPause(sectionRef)
-  const sorted = sortCollaborations(items)
+  const sorted = sortCollaborations(liveItems?.length ? liveItems : items)
 
   useGSAP(() => {
-    if (sorted.length === 0) return undefined
     return runWithMotion(({ motion }) => {
-      if (!motion) return
+      if (!motion) return undefined
 
       gsap.from('.o-collab-head > *', {
-        y: 20,
+        y: 22,
         opacity: 0,
-        duration: 0.65,
-        stagger: 0.09,
+        duration: 0.7,
+        stagger: 0.05,
+        ease: 'power3.out',
+        force3D: true,
         clearProps: 'transform,opacity',
         scrollTrigger: {
           trigger: '.o-collab-head',
-          start: 'top 88%',
+          start: 'top 86%',
           once: true,
         },
       })
     })
-  }, { dependencies: [sorted.length], scope: sectionRef })
+  }, { scope: sectionRef })
 
   if (sorted.length === 0) return null
 

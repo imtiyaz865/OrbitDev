@@ -124,6 +124,24 @@ export function AdminCommunitiesPage() {
     }
   }
 
+  async function updateType(community, value) {
+    const previous = community.audience_type ?? null
+    const nextType = value || null
+    if (previous === nextType) return
+    setCommunities((list) => list.map((item) => (
+      item.id === community.id ? { ...item, audience_type: nextType } : item
+    )))
+    try {
+      await adminApi.updateCommunity(community.id, { audience_type: nextType })
+      toast.success('Type saved')
+    } catch (err) {
+      setCommunities((list) => list.map((item) => (
+        item.id === community.id ? { ...item, audience_type: previous } : item
+      )))
+      toast.error(err.message || 'Could not update type.')
+    }
+  }
+
   async function confirmDelete() {
     if (!deleteTarget || deleting) return
     setDeleting(true)
@@ -141,11 +159,18 @@ export function AdminCommunitiesPage() {
     }
   }
 
+  const noTypeCount = communities.filter((item) => !item.audience_type).length
+
   const filterTabs = [
     { label: `All (${counts.total})`, value: 'all' },
     { label: `Incomplete (${counts.incomplete})`, value: 'incomplete' },
     { label: `Complete (${counts.complete})`, value: 'complete' },
+    { label: `Type not set (${noTypeCount})`, value: 'no_type' },
   ]
+
+  const displayedItems = filter === 'no_type'
+    ? communities.filter((item) => !item.audience_type)
+    : communities
 
   return (
     <div className="admin-page admin-communities-page">
@@ -202,7 +227,7 @@ export function AdminCommunitiesPage() {
           <span />
         </div>
 
-        {communities.map((community) => {
+        {displayedItems.map((community) => {
           const incomplete = isIncomplete(community)
           const isEditing = editingId === community.id
 
@@ -250,6 +275,18 @@ export function AdminCommunitiesPage() {
                     + Add link
                   </button>
                 )}
+              </div>
+
+              <div className="community-row-type">
+                <select
+                  aria-label={`Audience type for ${community.name}`}
+                  value={community.audience_type || ''}
+                  onChange={(event) => updateType(community, event.target.value)}
+                >
+                  <option value="">Not set</option>
+                  <option value="student">Student</option>
+                  <option value="professional">Professionals</option>
+                </select>
               </div>
 
               <div className="community-row-logo-status">

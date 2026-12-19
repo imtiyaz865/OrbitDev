@@ -93,8 +93,8 @@ export function SiteFooter() {
             <Link to="/events">Conferences</Link>
           </nav>
 
-          <nav className="o-footer-col" aria-label="Community">
-            <p className="o-label">Community</p>
+          <nav className="o-footer-col" aria-label="Join Orbit">
+            <p className="o-label">Join Orbit</p>
             <Link to="/community#channels">Update Channels</Link>
             <Link to="/#collaborations">Partner Events</Link>
             <Link to="/admin/login">Organiser Login</Link>

@@ -140,29 +140,52 @@ export const collaborations = [
 
 /** Featured first, then most recent first; undated records last. */
 export function sortCollaborations(items) {
-  return [...items].sort((a, b) => {
+  const list = [...items]
+  const hasSortOrder = list.some((item) => item?.sort_order !== undefined && item?.sort_order !== null)
+
+  return list.sort((a, b) => {
+    if (hasSortOrder) {
+      const order = (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0)
+      if (order) return order
+    }
     if (a.featured !== b.featured) return a.featured ? -1 : 1
-    if (!a.startDate || !b.startDate) return a.startDate ? -1 : b.startDate ? 1 : 0
-    return b.startDate.localeCompare(a.startDate)
+    const aDate = a.event_date || a.startDate
+    const bDate = b.event_date || b.startDate
+    if (!aDate || !bDate) return aDate ? -1 : bDate ? 1 : 0
+    return bDate.localeCompare(aDate)
   })
 }
 
 const dayMonthYear = { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }
+const dayMonth = { day: 'numeric', month: 'short', timeZone: 'UTC' }
 
 function toDate(iso) {
-  const [y, m, d] = iso.split('-').map(Number)
+  const [y, m, d] = String(iso || '').split('-').map(Number)
+  if (!y || !m || !d) return null
   return new Date(Date.UTC(y, m - 1, d))
 }
 
-/** "24 Oct 2026", "9–10 Oct 2026", or null when no date is confirmed. */
-export function formatCollaborationDate({ startDate, endDate }) {
-  if (!startDate) return null
+/**
+ * Single shared formatter for hardcoded data and API rows.
+ * Accepts `startDate`/`endDate`, API `event_date`/`event_end_date`, and lets
+ * `dateLabel`/`date_label` override the computed display text.
+ */
+export function formatCollaborationDate(item = {}) {
+  const label = String(item?.date_label ?? item?.dateLabel ?? '').trim()
+  if (label) return label
+
+  const startDate = item?.event_date || item?.startDate
+  const endDate = item?.event_end_date || item?.endDate
   const start = toDate(startDate)
-  if (!endDate || endDate === startDate) return start.toLocaleDateString('en-GB', dayMonthYear)
+  if (!start) return null
   const end = toDate(endDate)
+  if (!end || endDate === startDate || end < start) {
+    return start.toLocaleDateString('en-GB', dayMonthYear)
+  }
+
   const sameMonth = start.getUTCFullYear() === end.getUTCFullYear() && start.getUTCMonth() === end.getUTCMonth()
-  if (sameMonth) return `${start.getUTCDate()}–${end.toLocaleDateString('en-GB', dayMonthYear)}`
-  return `${start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} – ${end.toLocaleDateString('en-GB', dayMonthYear)}`
+  if (sameMonth) return `${start.getUTCDate()}-${end.toLocaleDateString('en-GB', dayMonthYear)}`
+  return `${start.toLocaleDateString('en-GB', dayMonth)} - ${end.toLocaleDateString('en-GB', dayMonthYear)}`
 }
 
 export function associationLabel(item) {

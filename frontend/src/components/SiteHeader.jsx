@@ -13,14 +13,14 @@ const HEADER_LINKS = [
   { to: '/', label: 'Home' },
   { to: '/#about', label: 'About', hash: '#about' },
   { to: '/events', label: 'Events' },
-  { to: '/communities', label: 'Community' },
+  { to: '/communities', label: 'Communities' },
+  { to: '/community', label: 'Join Orbit' },
   { to: '/#collaborations', label: 'Collaborations', hash: '#collaborations' },
 ]
 
 function isHeaderLinkActive(pathname, hash, item) {
   if (item.hash) return pathname === '/' && hash === item.hash
   if (item.to === '/') return pathname === '/' && hash !== '#about' && hash !== '#collaborations'
-  if (item.to === '/communities') return pathname === '/communities' || pathname.startsWith('/communities/') || pathname === '/community' || pathname.startsWith('/community/')
   return pathname === item.to || pathname.startsWith(`${item.to}/`)
 }
 
@@ -165,17 +165,52 @@ export function SiteHeader() {
     }
   }, [menuOpen])
 
-  const handleMenuLinkClick = (item) => {
+  const scrollToElementWithOffset = (targetId) => {
+    const target = document.getElementById(targetId)
+    if (!target) return false
+    const headerHeight = headerRef.current?.offsetHeight || 72
+    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerHeight)
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' })
+    return true
+  }
+
+  useEffect(() => {
+    if (pathname !== '/' || !hash) return undefined
+    const targetId = hash.slice(1)
+    if (!targetId) return undefined
+    if (scrollToElementWithOffset(targetId)) return undefined
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      attempts += 1
+      if (scrollToElementWithOffset(targetId) || attempts >= 20) {
+        window.clearInterval(timer)
+      }
+    }, 50)
+    return () => window.clearInterval(timer)
+  }, [pathname, hash])
+
+  const handleNavClick = (event, item) => {
     setMenuOpen(false)
     document.documentElement.classList.remove('o-menu-open')
-    if (item.hash && pathname === '/') {
-      const targetId = item.hash.slice(1)
-      window.requestAnimationFrame(() => {
-        const target = document.getElementById(targetId)
-        if (!target) return
+
+    if (item.isLogo) {
+      document.documentElement.classList.remove('is-header-hidden')
+      if (pathname === '/') {
+        event.preventDefault()
+        if (window.location.hash) {
+          window.history.replaceState(null, '', '/')
+        }
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
-      })
+        window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' })
+      }
+      return
+    }
+
+    if (item.hash && pathname === '/') {
+      event.preventDefault()
+      const targetId = item.hash.slice(1)
+      window.requestAnimationFrame(() => scrollToElementWithOffset(targetId))
     }
   }
 
@@ -212,7 +247,7 @@ export function SiteHeader() {
               to={item.to}
               className={`o-menu-link${active ? ' is-active' : ''}`}
               aria-current={active ? 'page' : undefined}
-              onClick={() => handleMenuLinkClick(item)}
+              onClick={(event) => handleNavClick(event, item)}
             >
               <span className="o-menu-index" aria-hidden="true">
                 {String(idx + 1).padStart(2, '0')}
@@ -248,7 +283,12 @@ export function SiteHeader() {
         }}
       >
         <div className="o-header-bar">
-          <Link to="/" className="o-header-logo" aria-label="The Orbit, home">
+          <Link
+            to="/"
+            className="o-header-logo"
+            aria-label="The Orbit home"
+            onClick={(event) => handleNavClick(event, { to: '/', isLogo: true })}
+          >
             <Logo tone="light" />
           </Link>
 
@@ -262,6 +302,7 @@ export function SiteHeader() {
                     to={item.to}
                     className={`o-nav-link${active ? ' is-active' : ''}`}
                     aria-current={active ? 'page' : undefined}
+                    onClick={(event) => handleNavClick(event, item)}
                   >
                     {item.label}
                   </Link>

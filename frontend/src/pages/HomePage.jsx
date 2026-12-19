@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { EventCategories } from '../components/EventCategories.jsx'
+import { UpcomingEvents } from '../components/UpcomingEvents.jsx'
 import { useOffscreenPause } from '../hooks/useOffscreenPause.js'
 import { useWeekendEvents } from '../hooks/useWeekendEvents.js'
 import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
@@ -373,7 +373,7 @@ export function HomePage() {
       </section>
 
       {/* A. Event Categories — Editorial Index */}
-      <EventCategories
+      <UpcomingEvents
         weekend={weekend}
         initialEvents={events}
         initialLoading={loading}

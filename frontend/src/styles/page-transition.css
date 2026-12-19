@@ -38,7 +38,8 @@ html.o-curtain-locked .o-header {
   -webkit-tap-highlight-color: transparent;
 }
 
-.o-curtain-overlay.is-revealing {
+.o-curtain-overlay.is-revealing,
+.o-curtain-overlay.is-idle {
   pointer-events: none;
 }
 

@@ -1,144 +1,161 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ArrowUpRight,
-  Calendar,
-  Globe,
-  Instagram,
-  Linkedin,
-  MessageCircle,
-  Search,
-  Sparkles,
-  Users,
-  X,
-  Youtube,
-} from 'lucide-react'
-import { CommunityAvatar } from '../components/CommunityAvatar.jsx'
-import { usePageTransition } from '../hooks/PageTransitionContext.jsx'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Globe, Instagram, Linkedin, Search, X } from 'lucide-react'
 import { api } from '../services/api.js'
 import { useSeo } from '../seo/useSeo.js'
-import { validateHttpUrl } from '../utils/communityLogo.js'
-import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
-const SKELETON_ITEMS = Array.from({ length: 8 }, (_, index) => index)
+const TYPE_FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'student', label: 'Students' },
+  { key: 'professional', label: 'Working professionals' },
+]
 
 function detectPlatform(url) {
-  try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^(?:www|m|mobile)\./, '')
-    if (host.includes('linkedin.com')) return { label: 'LinkedIn', Icon: Linkedin }
-    if (host.includes('instagram.com')) return { label: 'Instagram', Icon: Instagram }
-    if (host.includes('whatsapp.com')) return { label: 'WhatsApp', Icon: MessageCircle }
-    if (host.includes('youtube.com') || host === 'youtu.be') return { label: 'YouTube', Icon: Youtube }
-    if (host === 'x.com' || host.includes('twitter.com')) return { label: 'X', Icon: Globe }
-    if (host.includes('meetup.com')) return { label: 'Meetup', Icon: Users }
-    if (host === 'lu.ma' || host.includes('luma.com')) return { label: 'Luma', Icon: Sparkles }
-    return { label: 'Website', Icon: Globe }
-  } catch {
-    return { label: 'Website', Icon: Globe }
-  }
+  if (!url) return null
+  const lower = url.toLowerCase()
+  if (lower.includes('linkedin.com')) return 'linkedin'
+  if (lower.includes('instagram.com')) return 'instagram'
+  if (lower.includes('lu.ma') || lower.includes('luma.com')) return 'luma'
+  return 'website'
 }
 
-function startingLetter(name) {
-  const first = String(name || '').trim().charAt(0).toUpperCase()
-  return /^[A-Z]$/.test(first) ? first : '#'
+function PlatformIcon({ platform }) {
+  if (platform === 'linkedin') return <Linkedin size={13} strokeWidth={1.8} aria-hidden="true" />
+  if (platform === 'instagram') return <Instagram size={13} strokeWidth={1.8} aria-hidden="true" />
+  return <Globe size={13} strokeWidth={1.8} aria-hidden="true" />
 }
 
-function CommunityCard({ community, anchorId }) {
-  const link = validateHttpUrl(community.website).url
-  const platform = link ? detectPlatform(link) : null
-  const PlatformIcon = platform?.Icon || Globe
-  const eventCount = Number(community.event_count) || 0
+function getInitials(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return '?'
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
+  return `${words[0][0]}${words[1][0]}`.toUpperCase()
+}
 
-  const inner = (
+function matchRank(name, query) {
+  const lower = name.toLowerCase()
+  const q = query.toLowerCase()
+  if (!q) return 99
+  if (lower.startsWith(q)) return 0
+  const words = lower.split(/\s+/)
+  if (words.some((w) => w.startsWith(q))) return 1
+  if (lower.includes(q)) return 2
+  return -1
+}
+
+function HighlightMatch({ text, query }) {
+  const q = query.trim()
+  if (!q) return text
+  const idx = text.toLowerCase().indexOf(q.toLowerCase())
+  if (idx === -1) return text
+  return (
     <>
-      <div className="o-community-card-top">
-        <CommunityAvatar
-          name={community.name}
-          logoUrl={community.logo_url}
-          className="o-community-avatar"
-          size={48}
-        />
-        {link && (
-          <span className="o-community-arrow" aria-hidden="true">
-            <ArrowUpRight size={16} strokeWidth={1.75} />
+      {text.slice(0, idx)}
+      <mark className="o-comm-highlight">{text.slice(idx, idx + q.length)}</mark>
+      {text.slice(idx + q.length)}
+    </>
+  )
+}
+
+function CommunityCard({ community }) {
+  const hasLink = Boolean(community.website)
+  const platform = detectPlatform(community.website)
+  const tagLabel = community.audience_type === 'student'
+    ? 'Student'
+    : community.audience_type === 'professional'
+      ? 'Professionals'
+      : null
+
+  const cardInner = (
+    <>
+      <div className="o-comm-card-stage" aria-hidden={!community.logo_url}>
+        {community.logo_url ? (
+          <img
+            src={community.logo_url}
+            alt={`${community.name} logo`}
+            width={200}
+            height={200}
+            loading="lazy"
+            decoding="async"
+            className="o-comm-card-logo"
+          />
+        ) : (
+          <span className="o-comm-logo-initials">{getInitials(community.name)}</span>
+        )}
+      </div>
+
+      <div className="o-comm-card-top">
+        <div className="o-comm-card-badges">
+          {tagLabel && <span className="o-comm-type-chip">{tagLabel}</span>}
+          {community.event_count > 0 && (
+            <span className="o-comm-event-count">{community.event_count}</span>
+          )}
+        </div>
+        {hasLink && (
+          <span className="o-comm-platform-icon" aria-hidden="true">
+            <PlatformIcon platform={platform} />
           </span>
         )}
       </div>
 
-      <h2 className="o-community-name">{community.name}</h2>
-
-      <div className="o-community-footer">
-        {platform ? (
-          <span className="o-community-platform">
-            <PlatformIcon size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>{platform.label}</span>
-          </span>
-        ) : (
-          <span className="o-community-platform is-muted">Hyderabad</span>
-        )}
-        {eventCount > 0 && (
-          <span className="o-community-events" title={`${eventCount} ${eventCount === 1 ? 'event' : 'events'} hosted`}>
-            <Calendar size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>{eventCount}</span>
-          </span>
-        )}
+      <div className="o-comm-card-bottom">
+        <h2 className="o-comm-card-name">{community.name}</h2>
       </div>
     </>
   )
 
-  return (
-    <li className="o-community-item" id={anchorId || undefined}>
-      {link ? (
-        <a
-          className="o-community-card is-linked"
-          href={link}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`${community.name} on ${platform.label} (opens in a new tab)`}
-        >
-          {inner}
-        </a>
-      ) : (
-        <article className="o-community-card is-unlinked" aria-label={community.name}>
-          {inner}
-        </article>
-      )}
-    </li>
-  )
+  if (hasLink) {
+    return (
+      <a
+        className="o-comm-card is-linked"
+        href={community.website}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`${community.name} (opens in a new tab)`}
+      >
+        {cardInner}
+      </a>
+    )
+  }
+
+  return <div className="o-comm-card">{cardInner}</div>
 }
 
 export function CommunitiesPage() {
-  const pageRef = useRef(null)
-  const { skipInitialPageMotion } = usePageTransition()
-  const enteredViaTransitionRef = useRef(skipInitialPageMotion)
+  useSeo({
+    title: 'Communities — The Orbit',
+    description: 'Explore Hyderabad tech, design, and builder communities.',
+  })
+
+  const [searchParams, setSearchParams] = useSearchParams()
+  const typeParam = searchParams.get('type')
+  const activeType = typeParam === 'student' || typeParam === 'professional' ? typeParam : 'all'
+
   const [communities, setCommunities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [search, setSearch] = useState('')
 
-  useSeo({
-    title: 'Hyderabad’s Tech Communities · The Orbit',
-    description: 'Explore Hyderabad’s active tech communities, developer user groups, AI collectives, and student chapters hosting meetups and workshops.',
-    path: '/communities',
-  })
+  const [inputValue, setInputValue] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [dropdownOpen, setDropdownOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(-1)
+
+  const listboxId = useId()
+  const searchWrapRef = useRef(null)
 
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
     api.getCommunities(controller.signal)
-      .then((rows) => {
-        if (!controller.signal.aborted) {
-          const sorted = (Array.isArray(rows) ? rows : [])
-            .slice()
-            .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }))
-          setCommunities(sorted)
-          setError('')
-        }
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const list = Array.isArray(res) ? res : res?.communities || []
+        setCommunities(list)
+        setError('')
       })
       .catch((err) => {
-        if (!controller.signal.aborted && err.name !== 'AbortError') {
-          setError(err.message || 'Could not load communities.')
-        }
+        if (controller.signal.aborted) return
+        setError(err.message || 'Could not load communities.')
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -146,177 +163,202 @@ export function CommunitiesPage() {
     return () => controller.abort()
   }, [])
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    if (!q) return communities
-    return communities.filter((item) => item.name?.toLowerCase().includes(q))
-  }, [communities, search])
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(inputValue.trim())
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [inputValue])
 
-  const letterAnchors = useMemo(() => {
-    const map = new Map()
-    for (const item of filtered) {
-      const letter = startingLetter(item.name)
-      if (!map.has(letter)) map.set(letter, item.id)
+  useEffect(() => {
+    const onPointerDown = (event) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(event.target)) {
+        setDropdownOpen(false)
+      }
     }
-    return map
-  }, [filtered])
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [])
 
-  const activeLetters = useMemo(() => new Set(letterAnchors.keys()), [letterAnchors])
+  const counts = useMemo(() => {
+    let student = 0
+    let professional = 0
+    for (const c of communities) {
+      if (c.audience_type === 'student') student += 1
+      else if (c.audience_type === 'professional') professional += 1
+    }
+    return { all: communities.length, student, professional }
+  }, [communities])
 
-  useGSAP(() => {
-    if (enteredViaTransitionRef.current) return undefined
-    return runWithMotion(({ motion }) => {
-      if (!motion) return
-      const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } })
-      heroTl
-        .from('.o-page-hero .o-label', { y: 12, autoAlpha: 0, duration: 0.42, clearProps: 'transform,opacity,visibility' })
-        .from('.o-page-hero .o-h1', { y: 20, autoAlpha: 0, duration: 0.56, clearProps: 'transform,opacity,visibility' }, '-=0.24')
-        .from('.o-page-hero .o-lead', { y: 14, autoAlpha: 0, duration: 0.48, clearProps: 'transform,opacity,visibility' }, '-=0.32')
+  const suggestions = useMemo(() => {
+    const q = debouncedQuery
+    if (!q) return []
+    return communities
+      .map((c) => ({ community: c, rank: matchRank(c.name, q) }))
+      .filter((item) => item.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.community.name.localeCompare(b.community.name))
+      .slice(0, 6)
+      .map((item) => item.community)
+  }, [communities, debouncedQuery])
+
+  const filteredCommunities = useMemo(() => {
+    const q = inputValue.trim().toLowerCase()
+    return communities.filter((c) => {
+      if (activeType !== 'all' && c.audience_type !== activeType) return false
+      if (q && !c.name.toLowerCase().includes(q)) return false
+      return true
     })
-  }, { scope: pageRef })
+  }, [communities, activeType, inputValue])
 
-  useGSAP(() => {
-    if (loading || error || filtered.length === 0) return undefined
-    return runWithMotion(({ motion }) => {
-      if (!motion) return
-      gsap.from('.o-community-item', {
-        y: 16,
-        autoAlpha: 0,
-        duration: 0.44,
-        stagger: { amount: 0.35, from: 'start' },
-        ease: 'power2.out',
-        clearProps: 'transform,opacity,visibility',
-      })
-    })
-  }, { dependencies: [loading, error], scope: pageRef })
+  const setTypeFilter = (nextType) => {
+    const next = new URLSearchParams(searchParams)
+    if (nextType === 'all') next.delete('type')
+    else next.set('type', nextType)
+    setSearchParams(next, { replace: true })
+  }
 
-  function jumpToLetter(letter) {
-    const targetId = `comm-letter-${letter === '#' ? 'num' : letter}`
-    const target = document.getElementById(targetId)
-    if (!target) return
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+  const selectSuggestion = (community) => {
+    setInputValue(community.name)
+    setDebouncedQuery(community.name)
+    setDropdownOpen(false)
+    setActiveIndex(-1)
+  }
+
+  const handleKeyDown = (event) => {
+    if (!dropdownOpen || suggestions.length === 0) {
+      if (event.key === 'Escape') {
+        setDropdownOpen(false)
+      }
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setActiveIndex((prev) => (prev + 1) % suggestions.length)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setActiveIndex((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1))
+    } else if (event.key === 'Enter' && activeIndex >= 0) {
+      event.preventDefault()
+      selectSuggestion(suggestions[activeIndex])
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setDropdownOpen(false)
+      setActiveIndex(-1)
+    }
   }
 
   return (
-    <div ref={pageRef} className="tone-dark o-communities-page">
-      <section className="tone-dark o-page-hero" aria-labelledby="communities-title">
-        <div className="o-wrap">
-          <div className="o-communities-eyebrow-row">
-            <p className="o-label">COMMUNITIES</p>
-            {!loading && !error && communities.length > 0 && (
-              <span className="o-communities-count-badge" aria-label={`${communities.length} communities listed`}>
-                {communities.length} {communities.length === 1 ? 'community' : 'communities'}
-              </span>
-            )}
-          </div>
-          <h1 id="communities-title" className="o-h1">
-            Hyderabad’s <em>Tech Communities</em>
-          </h1>
-          <p className="o-lead">
-            Developer groups, AI collectives, and builder chapters shaping the city’s tech scene.
+    <main id="main" className="o-page o-communities-page">
+      <div className="o-wrap">
+        <header className="o-comm-header">
+          <p className="orb-eyebrow is-accent">ECOSYSTEM</p>
+          <h1 className="o-comm-title">Hyderabad Tech Communities</h1>
+          <p className="o-comm-subtitle">
+            {loading ? 'Loading communities…' : `${communities.length} communities`}
           </p>
-        </div>
-      </section>
+        </header>
 
-      <section className="tone-dark o-section o-communities-section" aria-label="Communities directory">
-        <div className="o-wrap">
-          <div className="o-communities-controls">
-            <label className="o-communities-search">
-              <Search size={16} aria-hidden="true" />
+        <div className="o-comm-controls">
+          <div className="o-comm-search-wrap" ref={searchWrapRef}>
+            <div className="o-comm-search-box">
+              <Search size={16} className="o-comm-search-icon" aria-hidden="true" />
               <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search communities by name…"
-                aria-label="Search communities by name"
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={dropdownOpen && suggestions.length > 0}
+                aria-controls={listboxId}
+                aria-activedescendant={activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
+                placeholder="Search communities…"
+                value={inputValue}
+                onChange={(event) => {
+                  setInputValue(event.target.value)
+                  setDropdownOpen(true)
+                  setActiveIndex(-1)
+                }}
+                onFocus={() => {
+                  if (inputValue.trim()) setDropdownOpen(true)
+                }}
+                onKeyDown={handleKeyDown}
               />
-              {search && (
+              {inputValue && (
                 <button
                   type="button"
-                  className="o-communities-search-clear"
-                  onClick={() => setSearch('')}
+                  className="o-comm-clear-btn"
                   aria-label="Clear search"
+                  onClick={() => {
+                    setInputValue('')
+                    setDebouncedQuery('')
+                    setDropdownOpen(false)
+                    setActiveIndex(-1)
+                  }}
                 >
-                  <X size={14} />
+                  <X size={15} aria-hidden="true" />
                 </button>
               )}
-            </label>
+            </div>
 
-            {!loading && !error && (
-              <span className="o-communities-result-label" aria-live="polite">
-                {search.trim()
-                  ? `${filtered.length} of ${communities.length} communities`
-                  : `${communities.length} communities · A–Z`}
-              </span>
+            {dropdownOpen && suggestions.length > 0 && (
+              <ul id={listboxId} role="listbox" className="o-comm-suggestions">
+                {suggestions.map((item, idx) => (
+                  <li
+                    key={item.id}
+                    id={`${listboxId}-opt-${idx}`}
+                    role="option"
+                    aria-selected={idx === activeIndex}
+                    className={`o-comm-suggestion-row${idx === activeIndex ? ' is-active' : ''}`}
+                    onPointerDown={(event) => {
+                      event.preventDefault()
+                      selectSuggestion(item)
+                    }}
+                  >
+                    {item.logo_url ? (
+                      <img src={item.logo_url} alt="" width={28} height={28} loading="lazy" />
+                    ) : (
+                      <span className="o-comm-suggestion-initials">{getInitials(item.name)}</span>
+                    )}
+                    <span className="o-comm-suggestion-name">
+                      <HighlightMatch text={item.name} query={debouncedQuery} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
 
-          {!loading && !error && communities.length >= 12 && (
-            <nav className="o-communities-az" aria-label="Jump to letter">
-              {ALPHABET.map((letter) => {
-                const available = activeLetters.has(letter)
-                return (
-                  <button
-                    key={letter}
-                    type="button"
-                    disabled={!available}
-                    className={`o-az-btn${available ? '' : ' is-disabled'}`}
-                    onClick={() => jumpToLetter(letter)}
-                    aria-label={`Jump to communities starting with ${letter}`}
-                  >
-                    {letter}
-                  </button>
-                )
-              })}
-            </nav>
-          )}
-
-          {loading && (
-            <ul className="o-communities-grid" aria-label="Loading communities">
-              {SKELETON_ITEMS.map((item) => (
-                <li key={item} className="o-community-item" aria-hidden="true">
-                  <div className="o-community-card is-skeleton">
-                    <div className="o-community-card-top">
-                      <span className="o-community-skel-avatar" />
-                    </div>
-                    <span className="o-community-skel-title" />
-                    <span className="o-community-skel-meta" />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {!loading && error && (
-            <div className="o-communities-state" role="alert">
-              <p>{error}</p>
-            </div>
-          )}
-
-          {!loading && !error && filtered.length === 0 && (
-            <div className="o-communities-state">
-              <p>{search.trim() ? `No communities match “${search.trim()}”.` : 'No communities listed yet.'}</p>
-              {search.trim() && (
-                <button type="button" className="o-button o-button-light o-communities-reset" onClick={() => setSearch('')}>
-                  Show all communities
-                </button>
-              )}
-            </div>
-          )}
-
-          {!loading && !error && filtered.length > 0 && (
-            <ul className="o-communities-grid">
-              {filtered.map((community) => {
-                const letter = startingLetter(community.name)
-                const isFirstForLetter = letterAnchors.get(letter) === community.id
-                const anchorId = isFirstForLetter ? `comm-letter-${letter === '#' ? 'num' : letter}` : undefined
-                return <CommunityCard key={community.id} community={community} anchorId={anchorId} />
-              })}
-            </ul>
-          )}
+          <div className="o-comm-filter-chips" role="group" aria-label="Filter by audience">
+            {TYPE_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                className={`o-comm-chip${activeType === f.key ? ' is-active' : ''}`}
+                aria-pressed={activeType === f.key}
+                onClick={() => setTypeFilter(f.key)}
+              >
+                {f.label} ({counts[f.key]})
+              </button>
+            ))}
+          </div>
         </div>
-      </section>
-    </div>
+
+        {error ? (
+          <p className="o-comm-empty">{error}</p>
+        ) : loading ? (
+          <div className="o-comm-grid" aria-hidden="true">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx} className="o-comm-card-skel" />
+            ))}
+          </div>
+        ) : filteredCommunities.length === 0 ? (
+          <p className="o-comm-empty">No communities found</p>
+        ) : (
+          <div className="o-comm-grid">
+            {filteredCommunities.map((community) => (
+              <CommunityCard key={community.id} community={community} />
+            ))}
+          </div>
+        )}
+      </div>
+    </main>
   )
 }

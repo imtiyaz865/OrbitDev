@@ -16,6 +16,8 @@ const AdminLayout = lazy(() => import("./pages/admin/AdminLayout.jsx").then((mod
 const AdminDashboardPage = lazy(() => import("./pages/admin/AdminDashboardPage.jsx").then((module) => ({ default: module.AdminDashboardPage })));
 const AdminEventsPage = lazy(() => import("./pages/admin/AdminEventsPage.jsx").then((module) => ({ default: module.AdminEventsPage })));
 const AdminCommunitiesPage = lazy(() => import("./pages/admin/AdminCommunitiesPage.jsx").then((module) => ({ default: module.AdminCommunitiesPage })));
+const AdminVenuesPage = lazy(() => import("./pages/admin/AdminVenuesPage.jsx").then((module) => ({ default: module.AdminVenuesPage })));
+const AdminCollaborationsPage = lazy(() => import("./pages/admin/AdminCollaborationsPage.jsx").then((module) => ({ default: module.AdminCollaborationsPage })));
 const AdminImportPage = lazy(() => import("./pages/admin/AdminImportPage.jsx").then((module) => ({ default: module.AdminImportPage })));
 const AdminEventEditorPage = lazy(() => import("./pages/admin/AdminEventEditorPage.jsx").then((module) => ({ default: module.AdminEventEditorPage })));
 const AdminSettingsPage = lazy(() => import("./pages/admin/AdminSettingsPage.jsx").then((module) => ({ default: module.AdminSettingsPage })));
@@ -45,6 +47,8 @@ export default function App() {
               <Route index element={<AdminDashboardPage />} />
               <Route path="events" element={<AdminEventsPage />} />
               <Route path="communities" element={<AdminCommunitiesPage />} />
+              <Route path="venues" element={<AdminVenuesPage />} />
+              <Route path="collaborations" element={<AdminCollaborationsPage />} />
               <Route path="weekly-update" element={<AdminWeeklyUpdatePage />} />
               <Route path="import" element={<AdminImportPage />} />
               <Route path="settings" element={<AdminSettingsPage />} />

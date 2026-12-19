@@ -1,517 +1,354 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ArrowRight,
-  Code2,
-  Globe,
-  Mic,
-  Sparkles,
-  Terminal,
-  Users,
-  Wrench,
-  X,
-} from 'lucide-react'
-import { Link } from 'react-router-dom'
-import { normalizeEventType } from '../utils/eventType.js'
-import { eventDateInIndia, formatEventTimeInIndia, formatIndiaDate } from '../utils/times.js'
-import { useOffscreenPause } from '../hooks/useOffscreenPause.js'
-import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
+import { FIXED_CATEGORIES, categoryImageUrl } from '../utils/eventCategory.js'
 
-const FORMAT_PLANETS = [
-  {
-    id: 'meetup',
-    type: 'Meetup',
-    label: 'Meetups',
-    Icon: Users,
-    color: '#55D6DF',
-    glow: 'rgba(85, 214, 223, 0.55)',
-    desktopRing: 0,
-    desktopAngle: 315,
-    mobileRing: 0,
-    mobileAngle: 0,
-  },
-  {
-    id: 'workshop',
-    type: 'Workshop',
-    label: 'Workshops',
-    Icon: Wrench,
-    color: '#91E9DF',
-    glow: 'rgba(145, 233, 223, 0.55)',
-    desktopRing: 0,
-    desktopAngle: 135,
-    mobileRing: 0,
-    mobileAngle: 120,
-  },
-  {
-    id: 'hackathon',
-    type: 'Hackathon',
-    label: 'Hackathons',
-    Icon: Terminal,
-    color: '#60A5FA',
-    glow: 'rgba(96, 165, 250, 0.58)',
-    desktopRing: 1,
-    desktopAngle: 25,
-    mobileRing: 0,
-    mobileAngle: 240,
-  },
-  {
-    id: 'tech-talk',
-    type: 'Tech Talk',
-    label: 'Tech Talks',
-    Icon: Sparkles,
-    color: '#45BBD0',
-    glow: 'rgba(69, 187, 208, 0.55)',
-    desktopRing: 1,
-    desktopAngle: 155,
-    mobileRing: 1,
-    mobileAngle: 35,
-  },
-  {
-    id: 'conference',
-    type: 'Conference',
-    label: 'Conferences',
-    Icon: Mic,
-    color: '#A4AFCA',
-    glow: 'rgba(164, 175, 202, 0.55)',
-    desktopRing: 1,
-    desktopAngle: 270,
-    mobileRing: 1,
-    mobileAngle: 125,
-  },
-  {
-    id: 'networking',
-    type: 'Networking',
-    label: 'Networking',
-    Icon: Globe,
-    color: '#55D6DF',
-    glow: 'rgba(85, 214, 223, 0.55)',
-    desktopRing: 2,
-    desktopAngle: 78,
-    mobileRing: 1,
-    mobileAngle: 215,
-  },
-  {
-    id: 'buildathon',
-    type: 'Buildathon',
-    label: 'Buildathons',
-    Icon: Code2,
-    color: '#38BDF8',
-    glow: 'rgba(56, 189, 248, 0.55)',
-    desktopRing: 2,
-    desktopAngle: 228,
-    mobileRing: 1,
-    mobileAngle: 305,
-  },
-]
+const COUNT_DESKTOP = 22
+const COUNT_MOBILE = 14
 
-const DESKTOP_RINGS = [
-  { id: 0, radius: 132, duration: 38, direction: 'ccw' },
-  { id: 1, radius: 214, duration: 54, direction: 'cw' },
-  { id: 2, radius: 294, duration: 70, direction: 'ccw' },
-]
-
-const MOBILE_RINGS = [
-  { id: 0, radius: 74, duration: 44, direction: 'ccw' },
-  { id: 1, radius: 120, duration: 64, direction: 'cw' },
-]
-
-const AMBIENT_PARTICLES = [
-  { id: 'p1', cx: 290, cy: 230, r: 1.8, color: '#91E9DF', delay: '0s' },
-  { id: 'p2', cx: 360, cy: 265, r: 1.4, color: '#55D6DF', delay: '-1.5s' },
-  { id: 'p3', cx: 255, cy: 365, r: 1.6, color: '#60A5FA', delay: '-3.1s' },
-  { id: 'p4', cx: 375, cy: 375, r: 1.2, color: '#F5F7FA', delay: '-4.2s' },
-  { id: 'p5', cx: 320, cy: 212, r: 1.3, color: '#91E9DF', delay: '-2.4s' },
-  { id: 'p6', cx: 245, cy: 300, r: 1.5, color: '#55D6DF', delay: '-5.0s' },
-]
-
-function formatShortWhen(event) {
-  const dateKey = eventDateInIndia(event)
-  const date = dateKey ? formatIndiaDate(dateKey, { weekday: 'short', day: 'numeric', month: 'short' }) : ''
-  const time = formatEventTimeInIndia(event).replace(/^0/, '')
-  const place = event.venue || event.area || event.city || 'Hyderabad'
-  return [date, time, place].filter(Boolean).join(' · ')
+function fibonacciSpherePoints(count) {
+  const points = []
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
+  for (let i = 0; i < count; i += 1) {
+    const y = 1 - (2 * (i + 0.5)) / count
+    const radiusAtY = Math.sqrt(Math.max(0, 1 - y * y))
+    const theta = goldenAngle * i
+    points.push({
+      x: Math.cos(theta) * radiusAtY,
+      y,
+      z: Math.sin(theta) * radiusAtY,
+    })
+  }
+  return points
 }
 
-export function OrbitDiscovery({ events = [], loading = false }) {
+function buildCategoryBubbles(count, points) {
+  const list = Array.from({ length: count }, (_, i) => FIXED_CATEGORIES[i % FIXED_CATEGORIES.length])
+  let seed = 42
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296
+    return seed / 4294967296
+  }
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[list[i], list[j]] = [list[j], list[i]]
+  }
+  for (let i = 0; i < count; i += 1) {
+    let nearest = -1
+    let minDist = Infinity
+    for (let j = 0; j < count; j += 1) {
+      if (i === j) continue
+      const d = Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y, points[i].z - points[j].z)
+      if (d < minDist) {
+        minDist = d
+        nearest = j
+      }
+    }
+    if (nearest >= 0 && list[i].slug === list[nearest].slug) {
+      const swapIdx = (i + 3) % count
+      ;[list[i], list[swapIdx]] = [list[swapIdx], list[i]]
+    }
+  }
+  return list.map((cat, idx) => ({
+    key: `${cat.slug}-${idx}`,
+    name: cat.name,
+    slug: cat.slug,
+    imageUrl: categoryImageUrl(cat.slug),
+  }))
+}
+
+function axisAngleToMatrix(ax, ay, az, angle) {
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  const t = 1 - c
+  return [
+    t * ax * ax + c, t * ax * ay - s * az, t * ax * az + s * ay,
+    t * ax * ay + s * az, t * ay * ay + c, t * ay * az - s * ax,
+    t * ax * az - s * ay, t * ay * az + s * ax, t * az * az + c,
+  ]
+}
+
+function multiplyMatrices(a, b) {
+  return [
+    a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+    a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+    a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+    a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+    a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+    a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+    a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+    a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+    a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+  ]
+}
+
+function renormalizeMatrix(m) {
+  if (m.some((v) => !Number.isFinite(v))) return [1, 0, 0, 0, 1, 0, 0, 0, 1]
+  const r0Len = Math.hypot(m[0], m[1], m[2]) || 1
+  const r0 = [m[0] / r0Len, m[1] / r0Len, m[2] / r0Len]
+  const dot = r0[0] * m[3] + r0[1] * m[4] + r0[2] * m[5]
+  const r1Raw = [m[3] - dot * r0[0], m[4] - dot * r0[1], m[5] - dot * r0[2]]
+  const r1Len = Math.hypot(r1Raw[0], r1Raw[1], r1Raw[2]) || 1
+  const r1 = [r1Raw[0] / r1Len, r1Raw[1] / r1Len, r1Raw[2] / r1Len]
+  const r2 = [
+    r0[1] * r1[2] - r0[2] * r1[1],
+    r0[2] * r1[0] - r0[0] * r1[2],
+    r0[0] * r1[1] - r0[1] * r1[0],
+  ]
+  return [...r0, ...r1, ...r2]
+}
+
+export function OrbitDiscovery() {
   const sectionRef = useRef(null)
   const stageRef = useRef(null)
-  useOffscreenPause(sectionRef)
-
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false,
-  )
-  const [hoveredId, setHoveredId] = useState(null)
-  const [selectedId, setSelectedId] = useState(null)
+  const bubbleRefs = useRef([])
+  const [failedSlugs, setFailedSlugs] = useState(() => new Set())
+  const [viewport, setViewport] = useState(() => {
+    if (typeof window === 'undefined') return 'desktop'
+    if (window.innerWidth <= 639) return 'mobile'
+    if (window.innerWidth <= 1023) return 'tablet'
+    return 'desktop'
+  })
 
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 639px)')
-    const sync = () => setIsMobile(mq.matches)
-    sync()
-    mq.addEventListener('change', sync)
-    return () => mq.removeEventListener('change', sync)
+    const onResize = () => {
+      if (window.innerWidth <= 639) setViewport('mobile')
+      else if (window.innerWidth <= 1023) setViewport('tablet')
+      else setViewport('desktop')
+    }
+    window.addEventListener('resize', onResize, { passive: true })
+    return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // Desktop-only 60fps pointer parallax via CSS custom properties (no React re-renders)
+  const [stageWidth, setStageWidth] = useState(336)
+
   useEffect(() => {
     const stage = stageRef.current
-    if (!stage) return undefined
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches
-    if (reduced || !finePointer) return undefined
+    if (!stage || typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(([entry]) => {
+      if (entry?.contentRect?.width) {
+        setStageWidth(entry.contentRect.width)
+      }
+    })
+    ro.observe(stage)
+    return () => ro.disconnect()
+  }, [])
 
-    let tx = 0
-    let ty = 0
-    let px = 0
-    let py = 0
-    let raf = 0
+  const isMobile = viewport === 'mobile'
+  const bubbleSize = viewport === 'mobile' ? 62 : viewport === 'tablet' ? 70 : 92
+  const radius = isMobile
+    ? Math.max(80, (stageWidth - bubbleSize - 8) / 2)
+    : viewport === 'tablet'
+      ? 175
+      : 235
+  const sx = isMobile ? 1 : viewport === 'tablet' ? 1.35 : 1.55
+  const sy = isMobile ? 1.3 : 1
+  const stageHeight = isMobile
+    ? Math.round(2 * radius * sy + bubbleSize * 1.2)
+    : Math.round(2 * radius + bubbleSize * 1.4 + 48)
+  const count = isMobile ? COUNT_MOBILE : COUNT_DESKTOP
 
-    const tick = () => {
-      px += (tx - px) * 0.08
-      py += (ty - py) * 0.08
-      stage.style.setProperty('--px', px.toFixed(4))
-      stage.style.setProperty('--py', py.toFixed(4))
-      if (Math.abs(tx - px) > 0.001 || Math.abs(ty - py) > 0.001) {
-        raf = requestAnimationFrame(tick)
+  const points = useMemo(() => fibonacciSpherePoints(count), [count])
+  const bubbles = useMemo(() => buildCategoryBubbles(count, points), [count, points])
+  bubbleRefs.current.length = count
+
+  useEffect(() => {
+    const stage = stageRef.current
+    const section = sectionRef.current
+    if (!stage || !section || bubbles.length === 0) return undefined
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    let rot = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+    let driftAxis = [0, 1, 0]
+    let angularVel = 0
+    let dragging = false
+    let lastX = 0
+    let lastY = 0
+    let inView = true
+    let tabVisible = !document.hidden
+    let rafId = 0
+    let lastTime = performance.now()
+
+    const renderFrame = (now) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000)
+      lastTime = now
+
+      if (!dragging) {
+        if (Math.abs(angularVel) > 0.0002) {
+          const delta = axisAngleToMatrix(driftAxis[0], driftAxis[1], driftAxis[2], angularVel)
+          rot = multiplyMatrices(delta, rot)
+          angularVel *= 0.95
+        } else if (!reducedMotion) {
+          const t = now / 1000
+          const ax = Math.cos(t * 0.13)
+          const ay = Math.sin(t * 0.09)
+          const az = Math.sin(t * 0.17)
+          const len = Math.hypot(ax, ay, az) || 1
+          const idleAngle = ((6 * Math.PI) / 180) * dt
+          const delta = axisAngleToMatrix(ax / len, ay / len, az / len, idleAngle)
+          rot = multiplyMatrices(delta, rot)
+        }
+      }
+
+      rot = renormalizeMatrix(rot)
+
+      for (let i = 0; i < points.length; i += 1) {
+        const el = bubbleRefs.current[i]
+        if (!el) continue
+        const p = points[i]
+        const x = rot[0] * p.x + rot[1] * p.y + rot[2] * p.z
+        const y = rot[3] * p.x + rot[4] * p.y + rot[5] * p.z
+        const z = rot[6] * p.x + rot[7] * p.y + rot[8] * p.z
+
+        const depth = (z + 1) / 2
+        const scale = isMobile ? 0.8 + depth * 0.3 : 0.88 + 0.22 * z
+        const opacity = isMobile ? 0.4 + depth * 0.6 : 0.45 + depth * 0.55
+        const px = x * radius * sx
+        const py = y * radius * sy
+
+        el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`
+        el.style.opacity = opacity.toFixed(3)
+        el.style.zIndex = String(Math.round(depth * 100))
+        if (isMobile && el.lastElementChild) {
+          el.lastElementChild.style.opacity = z < 0 ? '0' : '1'
+        }
+      }
+
+      if (inView && tabVisible) {
+        rafId = requestAnimationFrame(renderFrame)
       } else {
-        raf = 0
+        rafId = 0
       }
     }
 
-    const wake = () => {
-      if (!raf) raf = requestAnimationFrame(tick)
+    const startLoop = () => {
+      if (!rafId && inView && tabVisible) {
+        lastTime = performance.now()
+        rafId = requestAnimationFrame(renderFrame)
+      }
     }
 
-    const onMove = (event) => {
-      const rect = stage.getBoundingClientRect()
-      if (!rect.width || !rect.height) return
-      tx = ((event.clientX - rect.left) / rect.width) * 2 - 1
-      ty = ((event.clientY - rect.top) / rect.height) * 2 - 1
-      wake()
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        inView = entry.isIntersecting
+        if (inView) startLoop()
+      },
+      { threshold: 0.05 },
+    )
+    io.observe(section)
+
+    const onVisibility = () => {
+      tabVisible = !document.hidden
+      if (tabVisible) startLoop()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    const onPointerDown = (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return
+      dragging = true
+      lastX = e.clientX
+      lastY = e.clientY
+      angularVel = 0
+      stage.setPointerCapture?.(e.pointerId)
     }
 
-    const onLeave = () => {
-      tx = 0
-      ty = 0
-      wake()
+    const onPointerMove = (e) => {
+      if (!dragging) return
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      lastX = e.clientX
+      lastY = e.clientY
+
+      const dist = Math.hypot(dx, dy)
+      if (dist < 0.2) return
+
+      const ax = -dy / dist
+      const ay = dx / dist
+      const angle = dist * 0.006
+      driftAxis = [ax, ay, 0]
+      angularVel = angle
+      rot = multiplyMatrices(axisAngleToMatrix(ax, ay, 0, angle), rot)
     }
 
-    stage.addEventListener('pointermove', onMove, { passive: true })
-    stage.addEventListener('pointerleave', onLeave)
+    const onPointerUp = (e) => {
+      if (!dragging) return
+      dragging = false
+      stage.releasePointerCapture?.(e.pointerId)
+    }
+
+    stage.addEventListener('pointerdown', onPointerDown)
+    stage.addEventListener('pointermove', onPointerMove)
+    stage.addEventListener('pointerup', onPointerUp)
+    stage.addEventListener('pointercancel', onPointerUp)
+
+    startLoop()
+
     return () => {
-      cancelAnimationFrame(raf)
-      stage.removeEventListener('pointermove', onMove)
-      stage.removeEventListener('pointerleave', onLeave)
+      cancelAnimationFrame(rafId)
+      io.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
+      stage.removeEventListener('pointerdown', onPointerDown)
+      stage.removeEventListener('pointermove', onPointerMove)
+      stage.removeEventListener('pointerup', onPointerUp)
+      stage.removeEventListener('pointercancel', onPointerUp)
     }
-  }, [])
-
-  // Scroll-driven entrance: draw SVG rings (stroke-dashoffset) + stagger planets in
-  useGSAP(
-    () => {
-      return runWithMotion(({ motion }) => {
-        if (!motion) return
-
-        gsap.from('#discovery-hub .orb-editorial-head > *', {
-          y: 16,
-          opacity: 0,
-          duration: 0.55,
-          stagger: 0.06,
-          clearProps: 'transform,opacity',
-          scrollTrigger: { trigger: '#discovery-hub', start: 'top 84%', once: true },
-        })
-
-        const rings = gsap.utils.toArray('.orb-cosmos-svg-ring')
-        rings.forEach((circle) => {
-          const r = Number(circle.getAttribute('r')) || 200
-          const len = 2 * Math.PI * r
-          gsap.set(circle, { strokeDasharray: len, strokeDashoffset: len })
-        })
-
-        const tl = gsap.timeline({
-          scrollTrigger: { trigger: '.orb-cosmos-stage', start: 'top 80%', once: true },
-        })
-
-        tl.from('.orb-sun-core', {
-          scale: 0.72,
-          opacity: 0,
-          duration: 0.65,
-          ease: 'power3.out',
-          clearProps: 'transform,opacity',
-        })
-          .to(
-            rings,
-            {
-              strokeDashoffset: 0,
-              duration: 1.05,
-              stagger: 0.14,
-              ease: 'power2.out',
-              clearProps: 'strokeDasharray,strokeDashoffset',
-            },
-            '-=0.45',
-          )
-          .from(
-            '.orb-planet-btn',
-            {
-              scale: 0.4,
-              opacity: 0,
-              duration: 0.5,
-              stagger: 0.07,
-              ease: 'back.out(1.6)',
-              clearProps: 'transform,opacity',
-            },
-            '-=0.65',
-          )
-      })
-    },
-    { scope: sectionRef },
-  )
-
-  // Group real weekend events by normalized event format
-  const eventsByType = useMemo(() => {
-    const grouped = new Map()
-    for (const item of events) {
-      const normalized = normalizeEventType(item.event_type) || item.event_type || 'Other'
-      if (!grouped.has(normalized)) grouped.set(normalized, [])
-      grouped.get(normalized).push(item)
-    }
-    return grouped
-  }, [events])
-
-  const rings = isMobile ? MOBILE_RINGS : DESKTOP_RINGS
-  const activeId = hoveredId || selectedId
-  const activeFormat = FORMAT_PLANETS.find((item) => item.id === activeId) || null
-  const selectedFormat = FORMAT_PLANETS.find((item) => item.id === selectedId) || null
-
-  const activeEvents = activeFormat ? eventsByType.get(activeFormat.type) || [] : []
-  const selectedEvents = selectedFormat ? (eventsByType.get(selectedFormat.type) || []).slice(0, 2) : []
-
-  const hoveredPlanet = FORMAT_PLANETS.find((item) => item.id === hoveredId) || null
-  const pausedRingId = hoveredPlanet
-    ? (isMobile ? hoveredPlanet.mobileRing : hoveredPlanet.desktopRing)
-    : selectedFormat
-      ? (isMobile ? selectedFormat.mobileRing : selectedFormat.desktopRing)
-      : null
-
-  const stageSize = isMobile ? 320 : 660
-  const centerCoord = stageSize / 2
+  }, [bubbles.length, points, radius, sx, sy, isMobile])
 
   return (
     <section
       ref={sectionRef}
-      className="orb-band orb-band-cosmos"
-      id="discovery-hub"
-      aria-labelledby="discovery-title"
+      className="orb-band orb-sphere-section"
+      aria-labelledby="orbit-sphere-title"
     >
-      <div className="o-wrap">
-        <div className="orb-editorial-head is-centered">
-          <p className="orb-eyebrow is-accent">Event Ecosystem</p>
-          <h2 id="discovery-title" className="orb-editorial-h2">
+      <div className="orb-sphere-stars" aria-hidden="true" />
+      <div className="o-wrap orb-sphere-inner">
+        <header className="orb-editorial-head is-centered">
+          <p className="orb-eyebrow is-accent">EVENT ECOSYSTEM</p>
+          <h2 id="orbit-sphere-title" className="orb-editorial-h2">
             Every Format in <em>One Orbit.</em>
           </h2>
           <p className="orb-editorial-sub">
             Pick a format, see Hyderabad orbit around it.
           </p>
-        </div>
+          <p className="orb-sphere-hint">
+            {isMobile ? 'Swipe to explore' : 'Drag to explore'}
+          </p>
+          <p className="o-curtain-sr-only">
+            Event categories: {FIXED_CATEGORIES.map((c) => c.name).join(', ')}.
+          </p>
+        </header>
 
-        <div className="orb-cosmos-layout">
-          <div
-            ref={stageRef}
-            className={`orb-cosmos-stage${selectedFormat ? ' is-zoomed' : ''}`}
-          >
-            {/* Parallax SVG Rings + Sun Particles */}
-            <svg
-              className="orb-cosmos-svg"
-              viewBox={`0 0 ${stageSize} ${stageSize}`}
-              aria-hidden="true"
-            >
-              <g className="orb-cosmos-rings-layer">
-                {rings.map((ring) => (
-                  <circle
-                    key={ring.id}
-                    cx={centerCoord}
-                    cy={centerCoord}
-                    r={ring.radius}
-                    className={`orb-cosmos-svg-ring is-ring-${ring.id}`}
+        <div
+          ref={stageRef}
+          className="orb-sphere-stage"
+          style={{ height: `${stageHeight}px` }}
+        >
+          {bubbles.map((cat, index) => {
+            const showImg = cat.imageUrl && !failedSlugs.has(cat.slug)
+            return (
+              <div
+                key={cat.key}
+                ref={(el) => { bubbleRefs.current[index] = el }}
+                aria-hidden="true"
+                className="orb-sphere-bubble"
+              >
+                {showImg ? (
+                  <img
+                    src={cat.imageUrl}
+                    alt=""
+                    width={bubbleSize}
+                    height={bubbleSize}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedSlugs((prev) => new Set(prev).add(cat.slug))}
                   />
-                ))}
-              </g>
-              {!isMobile && (
-                <g className="orb-cosmos-particles-layer">
-                  {AMBIENT_PARTICLES.map((particle) => (
-                    <circle
-                      key={particle.id}
-                      cx={particle.cx}
-                      cy={particle.cy}
-                      r={particle.r}
-                      fill={particle.color}
-                      className="orb-cosmos-particle"
-                      style={{ animationDelay: particle.delay }}
-                    />
-                  ))}
-                </g>
-              )}
-            </svg>
-
-            {/* Center Sun Orb (morphs on hover / selection) */}
-            <div
-              className={`orb-sun-core${activeFormat ? ' is-morphed' : ''}`}
-              style={
-                activeFormat
-                  ? { '--sun-accent': activeFormat.color, '--sun-glow': activeFormat.glow }
-                  : undefined
-              }
-            >
-              <span className="orb-sun-halo" aria-hidden="true" />
-              {activeFormat ? (
-                <div className="orb-sun-content" key={activeFormat.id}>
-                  <span className="orb-sun-eyebrow">Format</span>
-                  <span className="orb-sun-title">{activeFormat.label}</span>
-                  <span className="orb-sun-count">
-                    {loading
-                      ? 'Loading…'
-                      : activeEvents.length === 1
-                        ? '1 upcoming'
-                        : `${activeEvents.length} upcoming`}
-                  </span>
-                  <Link to="/events" className="orb-sun-link">
-                    View events <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
-                  </Link>
-                </div>
-              ) : (
-                <Link to="/events" className="orb-sun-content is-idle">
-                  <span className="orb-sun-title is-events">Events</span>
-                  <span className="orb-sun-count">Explore formats</span>
-                </Link>
-              )}
-            </div>
-
-            {/* Rotating Orbit Rings + Planets */}
-            <div className="orb-cosmos-orbits">
-              {rings.map((ring) => {
-                const ringPlanets = FORMAT_PLANETS.filter((planet) =>
-                  (isMobile ? planet.mobileRing : planet.desktopRing) === ring.id,
-                )
-                const isPaused = pausedRingId === ring.id
-
-                return (
-                  <div
-                    key={ring.id}
-                    className={`orb-cosmos-ring-spin is-${ring.direction}${isPaused ? ' is-paused' : ''}`}
-                    style={{
-                      '--orbit-r': `${ring.radius}px`,
-                      '--orbit-dur': `${ring.duration}s`,
-                    }}
-                  >
-                    {ringPlanets.map((planet) => {
-                      const angle = isMobile ? planet.mobileAngle : planet.desktopAngle
-                      const isPlanetActive = activeId === planet.id
-                      const isSelected = selectedId === planet.id
-                      const Icon = planet.Icon
-
-                      return (
-                        <div
-                          key={planet.id}
-                          className="orb-planet-arm"
-                          style={{
-                            '--angle': `${angle}deg`,
-                            '--planet-color': planet.color,
-                            '--planet-glow': planet.glow,
-                          }}
-                        >
-                          {/* Glowing radial beam connecting planet center to sun center */}
-                          <span
-                            className={`orb-planet-beam${isPlanetActive ? ' is-active' : ''}`}
-                            aria-hidden="true"
-                          />
-
-                          <div
-                            className="orb-planet-anchor"
-                            style={{ '--angle': `${angle}deg` }}
-                          >
-                            <div className={`orb-planet-counter is-${ring.direction}`}>
-                              <button
-                                type="button"
-                                className={`orb-planet-btn${isPlanetActive ? ' is-active' : ''}${isSelected ? ' is-selected' : ''}`}
-                                onMouseEnter={() => {
-                                  if (!isMobile) setHoveredId(planet.id)
-                                }}
-                                onMouseLeave={() => {
-                                  if (!isMobile) setHoveredId((curr) => (curr === planet.id ? null : curr))
-                                }}
-                                onFocus={() => setHoveredId(planet.id)}
-                                onBlur={() => setHoveredId((curr) => (curr === planet.id ? null : curr))}
-                                onClick={() => setSelectedId((curr) => (curr === planet.id ? null : planet.id))}
-                                aria-pressed={isSelected}
-                                aria-label={`${planet.label}: ${(eventsByType.get(planet.type) || []).length} upcoming events`}
-                              >
-                                <span className="orb-planet-sphere">
-                                  <Icon size={isMobile ? 13 : 15} strokeWidth={1.9} aria-hidden="true" />
-                                </span>
-                                <span className="orb-planet-label">{planet.label}</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Click/Tap Selected Format Panel */}
-          {selectedFormat && (
-            <aside
-              className="orb-cosmos-panel"
-              aria-live="polite"
-              aria-label={`${selectedFormat.label} upcoming events`}
-            >
-              <div className="orb-cosmos-panel-head">
-                <div className="orb-cosmos-panel-title-wrap">
-                  <span
-                    className="orb-cosmos-panel-dot"
-                    style={{ background: selectedFormat.color, boxShadow: `0 0 12px ${selectedFormat.glow}` }}
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="orb-cosmos-panel-kicker">Selected format</p>
-                    <h3 className="orb-cosmos-panel-title">{selectedFormat.label}</h3>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="orb-cosmos-panel-close"
-                  onClick={() => setSelectedId(null)}
-                  aria-label="Close format events"
-                >
-                  <X size={15} strokeWidth={1.8} aria-hidden="true" />
-                </button>
+                ) : (
+                  <div className="orb-sphere-bubble-fallback" />
+                )}
+                <div className="orb-sphere-bubble-scrim" />
+                <span className="orb-sphere-bubble-label">{cat.name}</span>
               </div>
-
-              {loading ? (
-                <p className="orb-cosmos-panel-empty">Loading weekend schedule…</p>
-              ) : selectedEvents.length > 0 ? (
-                <ul className="orb-cosmos-panel-list">
-                  {selectedEvents.map((event) => (
-                    <li key={event.id || event.slug}>
-                      <Link to={`/events/${event.slug}`} className="orb-cosmos-event-link">
-                        <div className="orb-cosmos-event-main">
-                          <span className="orb-cosmos-event-name">{event.name || 'Untitled event'}</span>
-                          <span className="orb-cosmos-event-meta">{formatShortWhen(event)}</span>
-                        </div>
-                        <ArrowRight size={14} strokeWidth={1.7} aria-hidden="true" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="orb-cosmos-panel-empty">Coming soon</p>
-              )}
-
-              <Link className="o-link orb-cosmos-panel-cta" to="/events">
-                View all events <ArrowRight size={14} strokeWidth={1.7} aria-hidden="true" />
-              </Link>
-            </aside>
-          )}
+            )
+          })}
         </div>
       </div>
     </section>

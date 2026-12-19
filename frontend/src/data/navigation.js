@@ -3,7 +3,8 @@ import { communityLinks, validExternalUrl } from './communityLinks.js'
 export const primaryNavigation = [
   { to: '/', label: 'Home' },
   { to: '/events', label: 'Events' },
-  { to: '/communities', label: 'Community' },
+  { to: '/communities', label: 'Communities' },
+  { to: '/community', label: 'Join Orbit' },
 ]
 
 export function isActivePath(pathname, to) {

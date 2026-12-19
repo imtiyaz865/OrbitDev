@@ -62,13 +62,12 @@ function isCancelled(event) {
 
 function venueFor(event) {
   if (event.attendance_mode === 'online') return event.online_details ? `Online · ${event.online_details}` : 'Online event'
-  const address = [event.address, event.city].filter(Boolean)
-  const venue = event.venue_name?.trim()
+  const venue = event.venue_name?.trim() || event.city?.trim() || ''
   if (event.attendance_mode === 'mixed') {
-    const inPerson = [venue, ...address].filter(Boolean).join(', ') || 'In-person venue not confirmed'
+    const inPerson = venue || 'In-person venue not confirmed'
     return `Hybrid · ${inPerson} · ${event.online_details ? `Online · ${event.online_details}` : 'Online details not confirmed'}`
   }
-  return [venue, ...address].filter(Boolean).join(', ') || 'Venue not confirmed'
+  return venue || ''
 }
 
 export function createWeeklyUpdate(events, { startDate, endDate, includePast = false, today = indiaDateString() }) {
