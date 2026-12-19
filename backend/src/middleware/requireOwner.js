@@ -1,11 +1,11 @@
 import { getSupabase } from '../services/supabase.js'
 
 export async function requireOwner(request, response, next) {
-  const authorization = request.get('authorization') || ''
-  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
-  if (!token) return response.status(401).json({ error: { message: 'Sign in to continue.' } })
-
   try {
+    const authorization = request.get('authorization') || ''
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
+    if (!token) return response.status(401).json({ error: { message: 'Sign in to continue.' } })
+
     const supabase = getSupabase()
     const { data: { user }, error: authError } = await supabase.auth.getUser(token)
     if (authError || !user) return response.status(401).json({ error: { message: 'Your session is invalid or expired.' } })

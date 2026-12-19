@@ -7,6 +7,7 @@ import {
   recordFailedLogin,
 } from '../middleware/security.js'
 import { getSupabase } from '../services/supabase.js'
+import { asyncHandler } from '../utils/asyncHandler.js'
 
 export const authRouter = Router()
 
@@ -40,7 +41,7 @@ async function authenticateWithSupabase(email, password) {
   return { status: 200, payload }
 }
 
-authRouter.post('/login', async (request, response) => {
+authRouter.post('/login', asyncHandler(async (request, response) => {
   response.setHeader('Cache-Control', 'private, no-store')
   const parsed = loginSchema.safeParse(request.body || {})
   if (!parsed.success) {
@@ -137,4 +138,4 @@ authRouter.post('/login', async (request, response) => {
       error: { message: 'Unable to verify credentials right now. Check the Supabase connection.' },
     })
   }
-})
+}))

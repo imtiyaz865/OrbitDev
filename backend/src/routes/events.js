@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { getSupabase } from '../services/supabase.js'
 import { getOrSetCached } from '../services/publicCache.js'
+import { asyncHandler } from '../utils/asyncHandler.js'
 import { sendError } from '../utils/httpError.js'
 import {
   parsePublicPagination,
@@ -41,7 +42,7 @@ function isSaturdayToSunday(start, end) {
     && endDate.getTime() - startDate.getTime() === 86_400_000
 }
 
-eventsRouter.get('/weekends', async (request, response) => {
+eventsRouter.get('/weekends', asyncHandler(async (request, response) => {
   try {
     const range = rangeSchema.safeParse({
       start: request.query.start,
@@ -104,9 +105,9 @@ eventsRouter.get('/weekends', async (request, response) => {
   } catch (error) {
     return sendError(response, error)
   }
-})
+}))
 
-eventsRouter.get('/:slug', async (request, response) => {
+eventsRouter.get('/:slug', asyncHandler(async (request, response) => {
   try {
     const slug = parseSlugParam(request.params.slug)
     if (!slug) {
@@ -148,4 +149,4 @@ eventsRouter.get('/:slug', async (request, response) => {
   } catch (error) {
     return sendError(response, error)
   }
-})
+}))

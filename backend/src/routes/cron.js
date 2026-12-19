@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { getSupabase } from '../services/supabase.js'
 import { isRefreshJobRunning, runAutoRefreshJob } from '../services/eventRefreshService.js'
 import { invalidatePublicCache } from '../services/publicCache.js'
+import { asyncHandler } from '../utils/asyncHandler.js'
 import { sendError } from '../utils/httpError.js'
 
 export const cronRouter = Router()
@@ -35,7 +36,7 @@ function requireCronSecret(request, response, next) {
 
 cronRouter.use(requireCronSecret)
 
-cronRouter.post('/refresh-events', async (request, response) => {
+cronRouter.post('/refresh-events', asyncHandler(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store')
   if (isRefreshJobRunning()) {
     return response.status(409).json({
@@ -70,9 +71,16 @@ cronRouter.post('/refresh-events', async (request, response) => {
   }
 
   const startedAt = new Date().toISOString()
+  let supabase
+  try {
+    supabase = getSupabase()
+  } catch (error) {
+    return sendError(response, error)
+  }
+
   // Trigger in background immediately so external schedulers / Render never time out on multi-minute runs.
   const jobPromise = runAutoRefreshJob({
-    supabase: getSupabase(),
+    supabase,
     dryRun,
     force,
   })
@@ -91,7 +99,7 @@ cronRouter.post('/refresh-events', async (request, response) => {
       }))
     })
     .catch((error) => {
-      console.error('[cron][refresh-events] failed:', error.message)
+      console.error('[cron][refresh-events] failed:', error?.message || String(error), error?.stack || '')
     })
 
   // Keep reference attached for test environments without delaying HTTP response.
@@ -105,4 +113,4 @@ cronRouter.post('/refresh-events', async (request, response) => {
       force,
     },
   })
-})
+}))

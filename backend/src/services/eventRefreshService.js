@@ -691,16 +691,37 @@ async function executeAutoRefreshJob({
       if (liveCallsMade > 0 && effectiveDelayMs > 0) {
         await sleep(effectiveDelayMs)
       }
-      const item = await refreshSingleEvent(supabase, event, {
-        dryRun,
-        now,
-        scrapeEvent,
-        maxRetries,
-        retryBaseMs,
-        maxRetryWaitMs,
-        sleep,
-        logSuggestions,
-      })
+      let item
+      try {
+        item = await refreshSingleEvent(supabase, event, {
+          dryRun,
+          now,
+          scrapeEvent,
+          maxRetries,
+          retryBaseMs,
+          maxRetryWaitMs,
+          sleep,
+          logSuggestions,
+        })
+      } catch (itemError) {
+        console.error('[refresh][event] unexpected failure:', {
+          eventId: event?.id,
+          name: event?.name,
+          message: itemError?.message || String(itemError),
+          stack: itemError?.stack || null,
+        })
+        item = {
+          id: event?.id,
+          name: event?.name,
+          source_url: event?.source_url,
+          fromCache: false,
+          firecrawlCalls: 0,
+          outcome: 'failed',
+          reason: itemError?.message || 'unexpected_error',
+          changes: [],
+          suggestions: [],
+        }
+      }
       if (!item.fromCache) {
         liveCallsMade += 1
       }

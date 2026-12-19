@@ -36,6 +36,7 @@ import {
   uniqueCommunitySlug,
   uploadCommunityLogo,
 } from '../services/communityService.js'
+import { asyncHandler } from '../utils/asyncHandler.js'
 import { sendError } from '../utils/httpError.js'
 import {
   BASE_LIST_COLUMNS,
@@ -48,7 +49,14 @@ import {
 } from '../services/adminListing.js'
 
 export const adminRouter = Router()
-adminRouter.use(requireOwner)
+for (const method of ['get', 'post', 'patch', 'put', 'delete']) {
+  const original = adminRouter[method].bind(adminRouter)
+  adminRouter[method] = (path, ...handlers) => original(
+    path,
+    ...handlers.map((handler) => (typeof handler === 'function' && handler.length <= 3 ? asyncHandler(handler) : handler)),
+  )
+}
+adminRouter.use(asyncHandler(requireOwner))
 adminRouter.use((request, response, next) => {
   response.setHeader('Cache-Control', 'private, no-store')
   if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {

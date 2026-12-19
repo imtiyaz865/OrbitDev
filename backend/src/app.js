@@ -14,6 +14,19 @@ import {
   resolveAllowedOrigins,
   whenQueryHasSearch,
 } from './middleware/security.js'
+import { requestContextMiddleware } from './utils/requestContext.js'
+
+function applyCorsHeadersIfAllowed(request, response, allowedOrigins) {
+  const origin = request.headers?.origin
+  if (!origin) return
+  const normalized = origin.trim().replace(/\/+$/, '')
+  if (!allowedOrigins.includes(normalized)) return
+  if (!response.getHeader('Access-Control-Allow-Origin')) {
+    response.setHeader('Access-Control-Allow-Origin', origin)
+    response.setHeader('Access-Control-Allow-Credentials', 'true')
+    response.append('Vary', 'Origin')
+  }
+}
 
 export function createApp() {
   const app = express()
@@ -23,6 +36,25 @@ export function createApp() {
   app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY))
   app.set('etag', 'weak')
   app.disable('x-powered-by')
+  app.use(requestContextMiddleware)
+
+  const corsMiddleware = cors({
+    origin(origin, callback) {
+      const normalized = origin ? origin.trim().replace(/\/+$/, '') : ''
+      if (!origin || allowedOrigins.includes(normalized)) return callback(null, true)
+      return callback(new Error('Origin is not allowed by CORS'))
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Cron-Secret'],
+    // Every admin call sends an Authorization header, which triggers a CORS preflight
+    // when the API is on another origin. Let browsers reuse an allowed preflight for
+    // 10 minutes instead of repeating it before each request. Origins are still checked.
+    maxAge: 600,
+  })
+  app.use(corsMiddleware)
+  app.options('*', corsMiddleware)
+
   app.use(compression())
   app.use(helmet({
     contentSecurityPolicy: {
@@ -41,20 +73,6 @@ export function createApp() {
     response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()')
     next()
   })
-  app.use(cors({
-    origin(origin, callback) {
-      const normalized = origin ? origin.trim().replace(/\/+$/, '') : ''
-      if (!origin || allowedOrigins.includes(normalized)) return callback(null, true)
-      return callback(new Error('Origin is not allowed by CORS'))
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Cron-Secret'],
-    // Every admin call sends an Authorization header, which triggers a CORS preflight
-    // when the API is on another origin. Let browsers reuse an allowed preflight for
-    // 10 minutes instead of repeating it before each request. Origins are still checked.
-    maxAge: 600,
-  }))
   app.use(requestTimeoutMiddleware())
 
   const defaultJsonParser = express.json({ limit: '100kb' })
@@ -85,17 +103,27 @@ export function createApp() {
 
   app.use('/api/cron', ...limiters.cron, cronRouter)
 
-  app.use((error, _request, response, _next) => {
+  app.use((error, request, response, next) => {
+    if (response.headersSent) return next(error)
+    if (error?.message === 'Origin is not allowed by CORS') {
+      return response.status(403).json({ error: { message: error.message } })
+    }
+    applyCorsHeadersIfAllowed(request, response, allowedOrigins)
     if (error?.type === 'entity.too.large') {
       return response.status(413).json({ error: { message: 'Request body is too large.' } })
     }
     if (error?.type === 'entity.parse.failed') {
       return response.status(400).json({ error: { message: 'Malformed JSON request body.' } })
     }
-    if (error?.message === 'Origin is not allowed by CORS') {
-      return response.status(403).json({ error: { message: error.message } })
+    if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
+      return response.status(error.status).json({ error: { message: error.message } })
     }
-    console.error('Unhandled API error:', error.message)
+    console.error('[api][unhandled-error]', {
+      method: request.method,
+      path: request.originalUrl || request.url,
+      message: error?.message || String(error),
+      stack: error?.stack || null,
+    })
     return response.status(500).json({ error: { message: 'An unexpected server error occurred.' } })
   })
 

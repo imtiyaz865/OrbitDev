@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { getSupabase } from '../services/supabase.js'
 import { getOrSetCached } from '../services/publicCache.js'
+import { asyncHandler } from '../utils/asyncHandler.js'
 import { sendError } from '../utils/httpError.js'
 import {
   parsePublicPagination,
@@ -15,7 +16,7 @@ const CACHE_HEADER = 'public, max-age=60, stale-while-revalidate=300'
 const MAX_COMMUNITIES_LIST = 500
 const MAX_COMMUNITY_EVENTS = 100
 
-communitiesRouter.get('/', async (request, response) => {
+communitiesRouter.get('/', asyncHandler(async (request, response) => {
   try {
     const paging = parsePublicPagination(request.query, { defaultLimit: MAX_COMMUNITIES_LIST, maxLimit: 100 })
     if (paging.error) {
@@ -72,9 +73,9 @@ communitiesRouter.get('/', async (request, response) => {
   } catch (error) {
     return sendError(response, error)
   }
-})
+}))
 
-communitiesRouter.get('/:slug', async (request, response) => {
+communitiesRouter.get('/:slug', asyncHandler(async (request, response) => {
   try {
     const slug = parseSlugParam(request.params.slug)
     if (!slug) {
@@ -125,4 +126,4 @@ communitiesRouter.get('/:slug', async (request, response) => {
   } catch (error) {
     return sendError(response, error)
   }
-})
+}))
