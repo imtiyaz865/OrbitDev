@@ -5,7 +5,7 @@ const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,238}[a-z0-9])?$/i
 
 const PRIVATE_KEY_PATTERN = /(email|admin_?notes?|notes|needs_review|review_reason|suggested_status|refresh_fail_count|manually_edited_fields|auto_update_enabled|last_checked_at|last_changed_at|created_by|deleted_at|verification_status|audit|changes)/i
 
-const PUBLIC_COMMUNITY_KEYS = ['id', 'name', 'slug', 'website', 'logo_url', 'event_count']
+const PUBLIC_COMMUNITY_KEYS = ['id', 'name', 'slug', 'website', 'logo_url', 'audience_type', 'event_count']
 
 const PUBLIC_EVENT_KEYS = [
   'id',

@@ -4,6 +4,7 @@ import cors from 'cors'
 import helmet from 'helmet'
 import { eventsRouter } from './routes/events.js'
 import { communitiesRouter } from './routes/communities.js'
+import { collaborationsRouter } from './routes/collaborations.js'
 import { adminRouter } from './routes/admin.js'
 import { cronRouter } from './routes/cron.js'
 import { authRouter } from './routes/auth.js'
@@ -92,6 +93,7 @@ export function createApp() {
   app.use('/api/events', ...limiters.publicRead, ...whenQueryHasSearch(limiters.searchHeavy), eventsRouter)
   app.use('/api/communities/:slug', ...limiters.searchHeavy)
   app.use('/api/communities', ...limiters.publicRead, ...whenQueryHasSearch(limiters.searchHeavy), communitiesRouter)
+  app.use('/api/collaborations', ...limiters.publicRead, collaborationsRouter)
 
   app.use('/api/admin/import', ...limiters.adminImport)
   app.use('/api/admin/events/:id/refresh', ...limiters.searchHeavy)

@@ -31,7 +31,7 @@ communitiesRouter.get('/', asyncHandler(async (request, response) => {
       const supabase = getSupabase()
       let query = supabase
         .from('communities')
-        .select('id,name,slug,website,logo_url')
+        .select('id,name,slug,website,logo_url,audience_type')
         .order('name', { ascending: true })
       if (paging.hasExplicitPaging) {
         query = query.range(paging.offset, paging.offset + paging.limit - 1)
@@ -94,7 +94,7 @@ communitiesRouter.get('/:slug', asyncHandler(async (request, response) => {
       const supabase = getSupabase()
       const { data: community, error } = await supabase
         .from('communities')
-        .select('id,name,slug,website,logo_url')
+        .select('id,name,slug,website,logo_url,audience_type')
         .eq('slug', slug)
         .maybeSingle()
       if (error) throw error

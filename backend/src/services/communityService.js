@@ -34,6 +34,10 @@ export const communitySchema = z.object({
     .max(160, 'Community name must be 160 characters or less.'),
   website: optionalHttpUrl('Website / social link'),
   logo_url: optionalHttpUrl('Logo URL'),
+  audience_type: z.preprocess(
+    (value) => (value === '' ? null : value),
+    z.enum(['student', 'professional']).nullable().optional(),
+  ),
 })
 
 export const communityUpdateSchema = communitySchema.partial().refine(

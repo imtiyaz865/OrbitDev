@@ -15,6 +15,7 @@ import { recordUntitledImport } from '../services/failedImport.js'
 import { emailConfiguration, fetchAllEvents, sendImmediateEventReport } from '../services/monthlyReports.js'
 import { geminiConfiguration } from '../services/geminiResearch.js'
 import { getSupabase } from '../services/supabase.js'
+import { seedDefaultCollaborations } from '../services/collaborationDefaults.js'
 import { duplicateMessage, findDuplicateEvents } from '../services/duplicateDetection.js'
 import { matchCommunity } from '../services/communityMatching.js'
 import {
@@ -37,6 +38,7 @@ import {
   uploadCommunityLogo,
 } from '../services/communityService.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
+import { collaborationEndDateMigrationMessage } from '../utils/collaborationMigration.js'
 import { sendError } from '../utils/httpError.js'
 import {
   BASE_LIST_COLUMNS,
@@ -828,7 +830,7 @@ adminRouter.get('/communities', async (request, response) => {
 
     const { data, error } = await getSupabase()
       .from('communities')
-      .select('id,name,slug,website,logo_url,created_at,updated_at')
+      .select('id,name,slug,website,logo_url,audience_type,created_at,updated_at')
       .order('name', { ascending: true })
     if (error) throw error
 
@@ -896,6 +898,7 @@ adminRouter.post('/communities', async (request, response) => {
       slug: uniqueCommunitySlug(parsed.data.name, slugs),
       website: parsed.data.website ?? null,
       logo_url: parsed.data.logo_url ?? null,
+      audience_type: parsed.data.audience_type ?? null,
       updated_at: now,
     }
     const { data, error } = await supabase.from('communities').insert(payload).select().single()
@@ -935,6 +938,9 @@ adminRouter.patch('/communities/:id', async (request, response) => {
     }
     if (Object.hasOwn(parsed.data, 'website')) updates.website = parsed.data.website ?? null
     if (Object.hasOwn(parsed.data, 'logo_url')) updates.logo_url = parsed.data.logo_url ?? null
+    if (Object.hasOwn(parsed.data, 'audience_type')) {
+      updates.audience_type = parsed.data.audience_type ?? null
+    }
 
     const { data, error } = await supabase
       .from('communities')
@@ -942,7 +948,20 @@ adminRouter.patch('/communities/:id', async (request, response) => {
       .eq('id', request.params.id)
       .select()
       .maybeSingle()
-    if (error) throw error
+    if (error) {
+      if (/audience_type/i.test(`${error.message || ''} ${error.details || ''}`)) {
+        console.error('[admin][communities] audience_type column is unavailable:', {
+          code: error.code || null,
+          message: error.message,
+          details: error.details || null,
+          hint: error.hint || null,
+        })
+        return response.status(500).json({
+          error: { message: 'Run database/migrations/007_community_audience_type.sql in Supabase' },
+        })
+      }
+      throw error
+    }
     if (!data) return response.status(404).json({ error: { message: 'Community not found.' } })
     return response.json({ data })
   } catch (error) {
@@ -964,5 +983,313 @@ adminRouter.delete('/communities/:id', async (request, response) => {
     return response.json({ data: { deleted: true, id: data.id } })
   } catch (error) {
     return sendError(response, error)
+  }
+})
+
+let venuesCache = { expiresAt: 0, data: null }
+
+export function invalidateAdminVenuesCache() {
+  venuesCache = { expiresAt: 0, data: null }
+}
+
+const SKIP_VENUES = new Set(['', 'not specified', 'tba', 'online', 'online only', 'online-only', 'virtual'])
+
+adminRouter.get('/venues', async (_request, response) => {
+  try {
+    const now = Date.now()
+    if (venuesCache.data && venuesCache.expiresAt > now) {
+      return response.json({ data: venuesCache.data })
+    }
+
+    const supabase = getSupabase()
+    // Only columns present in migrations 001-008. PostgREST cannot embed
+    // `communities(name)` unambiguously: events have both a direct
+    // community_id FK and the event_communities join table.
+    const { data: rows, error } = await supabase
+      .from('events')
+      .select('id,name,venue_name,address,city,start_date,start_time,organizer_name,registration_status,community_id')
+      .is('deleted_at', null)
+      .order('start_date', { ascending: false, nullsFirst: false })
+      .limit(2000)
+    if (error) throw error
+
+    const communityIds = [...new Set((rows || []).map((row) => row.community_id).filter(Boolean))]
+    const communityNames = new Map()
+    if (communityIds.length) {
+      const { data: communityRows, error: communityError } = await supabase
+        .from('communities')
+        .select('id,name')
+        .in('id', communityIds)
+      if (communityError) throw communityError
+      for (const community of communityRows || []) communityNames.set(community.id, community.name)
+    }
+
+    const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date()).map((part) => [part.type, part.value]))
+    const todayStr = `${dateParts.year}-${dateParts.month}-${dateParts.day}`
+    const groups = new Map()
+
+    for (const row of rows || []) {
+      const rawName = String(row.venue_name || '').trim()
+      const normalized = rawName.toLowerCase().replace(/\s+/g, ' ')
+      if (SKIP_VENUES.has(normalized)) continue
+
+      let group = groups.get(normalized)
+      if (!group) {
+        group = {
+          venue_name: rawName,
+          address: String(row.address || '').trim(),
+          city: String(row.city || '').trim(),
+          total_count: 0,
+          upcoming_count: 0,
+          last_event_date: row.start_date || null,
+          events: [],
+        }
+        groups.set(normalized, group)
+      }
+
+      const addr = String(row.address || '').trim()
+      if (addr.length > group.address.length) group.address = addr
+      if (!group.city && row.city) group.city = String(row.city).trim()
+
+      group.total_count += 1
+      if (row.start_date && row.start_date >= todayStr) group.upcoming_count += 1
+      if (row.start_date && (!group.last_event_date || row.start_date > group.last_event_date)) {
+        group.last_event_date = row.start_date
+      }
+
+      group.events.push({
+        id: row.id,
+        name: row.name,
+        start_date: row.start_date,
+        start_time: row.start_time,
+        community_name: communityNames.get(row.community_id) || row.organizer_name || '',
+        registration_status: row.registration_status || 'Open',
+      })
+    }
+
+    const venues = [...groups.values()]
+      .sort((a, b) => b.total_count - a.total_count || a.venue_name.localeCompare(b.venue_name))
+    for (const venue of venues) {
+      venue.events.sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')))
+    }
+    venuesCache = { expiresAt: now + 60_000, data: venues }
+    return response.json({ data: venues })
+  } catch (error) {
+    console.error('[admin][venues] Could not load venues:', {
+      code: error?.code || null,
+      message: error?.message || String(error),
+      details: error?.details || null,
+      hint: error?.hint || null,
+    })
+    const detail = ['42P01', '42703', 'PGRST204'].includes(error?.code)
+      ? 'Run pending database migrations in Supabase.'
+      : error?.message || 'Supabase query failed.'
+    return response.status(500).json({ error: { message: `Could not load venues: ${detail}` } })
+  }
+})
+
+const optionalCollabHttpUrl = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+  z.string().trim().max(2048).refine(
+    (val) => /^https?:\/\//i.test(val),
+    'Post link must start with http:// or https://.',
+  ).nullable().optional(),
+)
+
+const optionalCollabImageUrl = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+  z.string().trim().max(2048).refine(
+    (val) => /^https?:\/\//i.test(val) || val.startsWith('/'),
+    'Image URL must start with http://, https://, or /.',
+  ).nullable().optional(),
+)
+
+const optionalCollabDate = z.preprocess(
+  (v) => (v === '' ? null : v),
+  z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+)
+
+function invalidCollaborationRange({ event_date: startDate, event_end_date: endDate }) {
+  return Boolean(startDate && endDate && endDate < startDate)
+}
+
+const collaborationBaseSchema = z.object({
+  community_name: z.string().trim().min(1, 'Community name is required.').max(160),
+  event_name: z.string().trim().min(1, 'Event name is required.').max(200),
+  event_date: optionalCollabDate,
+  event_end_date: optionalCollabDate,
+  date_label: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), z.string().trim().max(80).nullable().optional()),
+  post_url: optionalCollabHttpUrl,
+  image_url: optionalCollabImageUrl,
+  sort_order: z.coerce.number().int().min(0).max(10000).optional(),
+  is_published: z.boolean().optional(),
+})
+
+const collaborationSchema = collaborationBaseSchema.refine(
+  (value) => !invalidCollaborationRange(value),
+  { message: 'End date must be on or after the start date.', path: ['event_end_date'] },
+)
+const collaborationUpdateSchema = collaborationBaseSchema.partial()
+
+function sendCollaborationError(response, error) {
+  const migrationMessage = collaborationEndDateMigrationMessage(error)
+  if (migrationMessage) {
+    console.error('[admin][collaborations] event_end_date column is unavailable:', {
+      code: error?.code || null,
+      message: error?.message || String(error),
+      details: error?.details || null,
+      hint: error?.hint || null,
+    })
+    return response.status(500).json({ error: { message: migrationMessage } })
+  }
+  return sendError(response, error)
+}
+
+adminRouter.get('/collaborations', async (_request, response) => {
+  try {
+    const supabase = getSupabase()
+    const { data, error } = await supabase
+      .from('collaborations')
+      .select('id,community_name,event_name,event_date,event_end_date,date_label,post_url,image_url,sort_order,is_published,created_at,updated_at')
+      .order('sort_order', { ascending: true })
+      .order('event_date', { ascending: false, nullsFirst: false })
+    if (error) throw error
+    return response.json({ data: data || [] })
+  } catch (error) {
+    return sendCollaborationError(response, error)
+  }
+})
+
+adminRouter.post('/collaborations/import-defaults', async (_request, response) => {
+  try {
+    const { inserted, updated } = await seedDefaultCollaborations(getSupabase())
+    invalidatePublicCache('public:collaborations')
+    return response.json({ data: { inserted, updated } })
+  } catch (error) {
+    if (error?.code === '42P01') {
+      console.error('[admin][collaborations] collaborations table is missing:', {
+        code: error.code, message: error.message, details: error.details || null, hint: error.hint || null,
+      })
+      return response.status(500).json({
+        error: { message: 'Run database/migrations/008_collaborations.sql in Supabase' },
+      })
+    }
+    return sendCollaborationError(response, error)
+  }
+})
+
+adminRouter.post('/collaborations/image', express.json({ limit: '1.5mb' }), async (request, response) => {
+  try {
+    const schema = z.object({
+      data_url: z.string().min(1),
+      name_hint: z.string().max(160).optional(),
+    })
+    const parsed = schema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Valid WebP image data URL is required.' } })
+    }
+
+    const match = /^data:image\/webp;base64,([A-Za-z0-9+/=]+)$/.exec(parsed.data.data_url.trim())
+    if (!match) {
+      return response.status(400).json({ error: { message: 'Only WebP images are supported.' } })
+    }
+
+    const buffer = Buffer.from(match[1], 'base64')
+    if (buffer.length === 0 || buffer.length > 1048576) {
+      return response.status(400).json({ error: { message: 'Image must be under 1 MB.' } })
+    }
+    const isWebp = buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    if (!isWebp) {
+      return response.status(400).json({ error: { message: 'Invalid WebP image content.' } })
+    }
+
+    const safeHint = slugifyCommunityName(parsed.data.name_hint || 'collab').slice(0, 40) || 'collab'
+    const filePath = `${safeHint}-${Date.now()}.webp`
+    const supabase = getSupabase()
+    const { error: uploadError } = await supabase.storage
+      .from('collaboration-images')
+      .upload(filePath, buffer, { contentType: 'image/webp', upsert: true })
+    if (uploadError) throw uploadError
+
+    const { data: pub } = supabase.storage.from('collaboration-images').getPublicUrl(filePath)
+    return response.json({ data: { image_url: pub.publicUrl } })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.post('/collaborations', async (request, response) => {
+  try {
+    const parsed = collaborationSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const supabase = getSupabase()
+    const { data, error } = await supabase
+      .from('collaborations')
+      .insert(parsed.data)
+      .select()
+      .single()
+    if (error) throw error
+    invalidatePublicCache('public:collaborations')
+    return response.status(201).json({ data })
+  } catch (error) {
+    return sendCollaborationError(response, error)
+  }
+})
+
+adminRouter.patch('/collaborations/:id', async (request, response) => {
+  try {
+    const parsed = collaborationUpdateSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const supabase = getSupabase()
+
+    if (Object.hasOwn(parsed.data, 'event_date') || Object.hasOwn(parsed.data, 'event_end_date')) {
+      const { data: current, error: currentError } = await supabase
+        .from('collaborations')
+        .select('event_date,event_end_date')
+        .eq('id', request.params.id)
+        .maybeSingle()
+      if (currentError) throw currentError
+      if (!current) return response.status(404).json({ error: { message: 'Collaboration not found.' } })
+      if (invalidCollaborationRange({ ...current, ...parsed.data })) {
+        return response.status(400).json({ error: { message: 'End date must be on or after the start date.' } })
+      }
+    }
+
+    const { data, error } = await supabase
+      .from('collaborations')
+      .update({ ...parsed.data, updated_at: new Date().toISOString() })
+      .eq('id', request.params.id)
+      .select()
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Collaboration not found.' } })
+    invalidatePublicCache('public:collaborations')
+    return response.json({ data })
+  } catch (error) {
+    return sendCollaborationError(response, error)
+  }
+})
+
+adminRouter.delete('/collaborations/:id', async (request, response) => {
+  try {
+    const supabase = getSupabase()
+    const { data, error } = await supabase
+      .from('collaborations')
+      .delete()
+      .eq('id', request.params.id)
+      .select('id')
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Collaboration not found.' } })
+    invalidatePublicCache('public:collaborations')
+    return response.json({ data: { deleted: true, id: data.id } })
+  } catch (error) {
+    return sendCollaborationError(response, error)
   }
 })
