@@ -348,31 +348,33 @@ function PanelIllustration({ id }) {
 
 export function WhoItsForPanels() {
   const [activeId, setActiveId] = useState('developers')
-  const hoverTimerRef = useRef(0)
+  const panelRefs = useRef({})
 
   useEffect(() => {
-    return () => window.clearTimeout(hoverTimerRef.current)
-  }, [])
+    if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') return undefined
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reducedMotion) return undefined
 
-  const scheduleHover = (id) => {
-    if (typeof window !== 'undefined' && !window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-      return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let best = null
+        for (const entry of entries) {
+          if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+            best = entry
+          }
+        }
+        if (best?.target?.dataset?.roleId) {
+          setActiveId(best.target.dataset.roleId)
+        }
+      },
+      { threshold: [0.35, 0.65], rootMargin: '-12% 0px -28% 0px' },
+    )
+
+    for (const el of Object.values(panelRefs.current)) {
+      if (el) observer.observe(el)
     }
-    window.clearTimeout(hoverTimerRef.current)
-    hoverTimerRef.current = window.setTimeout(() => {
-      setActiveId(id)
-    }, 60)
-  }
-
-  const cancelHover = () => {
-    window.clearTimeout(hoverTimerRef.current)
-  }
-
-  const handleSelect = (id) => {
-    window.clearTimeout(hoverTimerRef.current)
-    const isMobile = typeof window !== 'undefined' && window.innerWidth < 960
-    setActiveId((curr) => (isMobile && curr === id ? null : id))
-  }
+    return () => observer.disconnect()
+  }, [])
 
   return (
     <section className="orb-band orb-band-roles" id="who-its-for" aria-labelledby="roles-title">
@@ -387,22 +389,16 @@ export function WhoItsForPanels() {
           </p>
         </div>
 
-        <div className="orb-panels" onMouseLeave={cancelHover}>
-          {ROLES.map(({ id, num, label, benefit, accent, Icon }) => {
+        <div className="orb-panels orb-panels-pinned">
+          {ROLES.map(({ id, num, label, benefit, accent, Icon }, index) => {
             const isActive = activeId === id
             return (
-              <button
+              <article
                 key={id}
-                type="button"
+                ref={(el) => { panelRefs.current[id] = el }}
+                data-role-id={id}
                 className={`orb-panel${isActive ? ' is-active' : ''}`}
-                style={{ '--panel-accent': accent }}
-                onMouseEnter={() => scheduleHover(id)}
-                onFocus={() => {
-                  cancelHover()
-                  setActiveId(id)
-                }}
-                onClick={() => handleSelect(id)}
-                aria-expanded={isActive}
+                style={{ '--panel-accent': accent, '--card-index': index }}
               >
                 <span className="orb-panel-glow" aria-hidden="true" />
 
@@ -426,7 +422,7 @@ export function WhoItsForPanels() {
                     </div>
                   </div>
                 </div>
-              </button>
+              </article>
             )
           })}
         </div>

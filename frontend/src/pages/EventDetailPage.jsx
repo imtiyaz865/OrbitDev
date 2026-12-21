@@ -11,6 +11,7 @@ import {
 } from '../utils/times.js'
 import { eventTimingStatus } from '../utils/eventStatus.js'
 import { registrationStatusInfo } from '../utils/registrationStatus.js'
+import { formatVenueFull, isGenericVenue } from '../utils/venueDisplay.js'
 import { EventArtwork } from '../components/OrbitRings.jsx'
 import { EventBanner } from '../components/EventBanner.jsx'
 import { SITE_NAME, absoluteUrl, truncate, useSeo } from '../seo/useSeo.js'
@@ -38,7 +39,7 @@ function formatFee(event) {
   const amount = event.registration_amount != null && event.registration_amount !== ''
     ? Number(event.registration_amount)
     : Number.NaN
-  const currency = event.registration_currency?.trim().toUpperCase()
+  const currency = 'INR'
 
   if (feeType === 'free') return 'Free'
   if (feeType === 'donation') return 'Donation'
@@ -247,7 +248,8 @@ function eventJsonLd(event, path) {
   const startDate = isoStart(event, 'start')
   if (!name || !startDate) return null
   const mode = clean(event.attendance_mode).toLowerCase()
-  const venue = clean(event.venue_name)
+  const rawVenueName = clean(event.venue_name)
+  const venue = rawVenueName && !isGenericVenue(rawVenueName) ? rawVenueName : ''
   const address = clean(event.address)
   const city = clean(event.city)
   const onlineUrl = safeExternalUrl(clean(event.online_details))
@@ -273,7 +275,7 @@ function eventJsonLd(event, path) {
   const registrationUrl = safeExternalUrl(event.registration_url)
   const feeType = clean(event.registration_fee_type).toLowerCase()
   const amount = event.registration_amount != null && event.registration_amount !== '' ? Number(event.registration_amount) : Number.NaN
-  const currency = clean(event.registration_currency).toUpperCase()
+  const currency = 'INR'
   const price = feeType === 'free' ? 0 : Number.isFinite(amount) ? amount : null
   const speakers = entries(event.speakers).map((speaker) => clean(speaker.name)).filter(Boolean)
   const endDate = isoStart(event, 'end')
@@ -310,7 +312,7 @@ function eventDescription(event) {
   const parts = [
     clean(event.event_type) || 'Tech event',
     date ? `on ${formatEventDate(date)}` : '',
-    clean(event.venue_name) ? `at ${clean(event.venue_name)}` : clean(event.city) ? `in ${clean(event.city)}` : '',
+    venue ? `at ${venue}` : clean(event.city) ? `in ${clean(event.city)}` : '',
     clean(event.organizer_name) ? `hosted by ${clean(event.organizer_name)}` : '',
   ].filter(Boolean)
   return truncate(`${parts.join(' ')}. Details and registration on ${SITE_NAME}.`)
@@ -462,9 +464,7 @@ export function EventDetailPage() {
   const startTime = formatEventTimeInIndia(event)
   const endTime = formatEventTimeInIndia(event, 'end')
   const mode = event.attendance_mode?.trim().toLowerCase()
-  const venue = [event.venue_name, event.address, event.city]
-    .filter((part) => typeof part === 'string' && part.trim())
-    .join(', ')
+  const venue = formatVenueFull(event)
   const onlineDetails = event.online_details?.trim()
   const speakers = entries(event.speakers).filter((speaker) => speaker.name?.trim())
   const agenda = entries(event.agenda_items || event.agenda).filter((item) => (

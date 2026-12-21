@@ -26,7 +26,7 @@ test('weekly update filters unpublished and cancelled events, sorts IST dates/ti
   assert.match(text, /24–25 OCTOBER 2026/)
   assert.match(text, /09:30 AM/)
   assert.match(text, /Time: Time not confirmed/)
-  assert.match(text, /Venue: Venue not confirmed/)
+  assert.match(text, /Venue: Venue to be announced/)
   assert.match(weeklyUpdateCsv(update), /Earlier event/)
 })
 
@@ -68,5 +68,5 @@ test('hybrid events retain both confirmed venue and online details', () => {
     city: 'Hyderabad',
     online_details: 'Link shared after registration',
   }], { startDate: '2026-10-24', endDate: '2026-10-25', today: '2026-10-24' })
-  assert.match(weeklyUpdateText(update), /Hybrid · Orbit Studio, Hyderabad · Online · Link shared after registration/)
+  assert.match(weeklyUpdateText(update), /Hybrid · Orbit Studio · Online · Link shared after registration/)
 })

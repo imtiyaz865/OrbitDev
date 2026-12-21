@@ -5,6 +5,7 @@ import { eventDateInIndia, formatEventTimeInIndia, formatIndiaDate } from '../ut
 import { eventTimingStatus } from '../utils/eventStatus.js'
 import { normalizeRegistrationStatus } from '../utils/registrationStatus.js'
 import { validateHttpUrl } from '../utils/communityLogo.js'
+import { formatVenue } from '../utils/venueDisplay.js'
 import { EventBanner } from './EventBanner.jsx'
 
 const STATUS_PILL_META = {
@@ -12,19 +13,6 @@ const STATUS_PILL_META = {
   waitlist: { label: 'Waitlist', className: 'is-waitlist' },
   closed: { label: 'Closed', className: 'is-closed' },
   sold_out: { label: 'Sold out', className: 'is-closed' },
-}
-
-const MISSING_VENUE_RE = /^(?:not[\s_-]?specified|n\/a|na|tbd|tba|none|unknown|null|undefined|-+|\/(?:null|email|undefined|none))$/i
-
-function resolveVenueLabel(event) {
-  const mode = event.attendance_mode?.trim().toLowerCase()
-  if (mode === 'online') return 'Online'
-  const venue = event.venue_name?.trim()
-  if (venue && !MISSING_VENUE_RE.test(venue)) return venue
-  const city = event.city?.trim()
-  if (city && !MISSING_VENUE_RE.test(city)) return city
-  if (mode === 'mixed') return 'Online'
-  return ''
 }
 
 function CommunityLogoMark({ url }) {
@@ -68,7 +56,8 @@ export function EventCard({
   const communityLogo = event.community?.logo_url || event.organizer_logo_url || ''
   const categoryLabel = event.event_type?.trim() || 'Tech event'
   const name = event.name?.trim() || 'Untitled event'
-  const venueText = resolveVenueLabel(event)
+  const venueText = formatVenue(event)
+  const isTbaVenue = venueText === 'To be announced'
   const listSubline = [communityName, time].filter(Boolean).join(' · ')
 
   const timing = eventTimingStatus(event)
@@ -131,7 +120,7 @@ export function EventCard({
           {(venueText || dateTimeText) && (
             <div className="o-card-meta">
               {venueText && (
-                <span className="o-card-meta-venue">
+                <span className={`o-card-meta-venue${isTbaVenue ? ' is-tba' : ''}`}>
                   <MapPin size={16} strokeWidth={1.6} aria-hidden="true" />
                   <span>{venueText}</span>
                 </span>

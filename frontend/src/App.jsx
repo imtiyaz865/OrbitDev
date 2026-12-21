@@ -10,6 +10,9 @@ const HomePage = lazy(publicRouteImporters.HomePage);
 const CommunityPage = lazy(publicRouteImporters.CommunityPage);
 const CommunitiesPage = lazy(publicRouteImporters.CommunitiesPage);
 const EventDetailPage = lazy(publicRouteImporters.EventDetailPage);
+const AttendingPage = lazy(() => import("./pages/AttendingPage.jsx").then((module) => ({ default: module.AttendingPage })));
+const HostingPage = lazy(() => import("./pages/HostingPage.jsx").then((module) => ({ default: module.HostingPage })));
+const ComingSoonPage = lazy(() => import("./pages/ComingSoonPage.jsx").then((module) => ({ default: module.ComingSoonPage })));
 const NotFoundPage = lazy(publicRouteImporters.NotFoundPage);
 const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage.jsx").then((module) => ({ default: module.AdminLoginPage })));
 const AdminLayout = lazy(() => import("./pages/admin/AdminLayout.jsx").then((module) => ({ default: module.AdminLayout })));
@@ -40,6 +43,9 @@ export default function App() {
               <Route path="/events/:slug" element={<EventDetailPage />} />
               <Route path="/community" element={<CommunityPage />} />
               <Route path="/communities" element={<CommunitiesPage />} />
+              <Route path="/attending" element={<AttendingPage />} />
+              <Route path="/hosting" element={<HostingPage />} />
+              <Route path="/coming-soon" element={<ComingSoonPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
             <Route path="/admin/login" element={<AdminLoginPage />} />

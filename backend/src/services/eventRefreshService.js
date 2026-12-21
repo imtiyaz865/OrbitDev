@@ -3,6 +3,7 @@ import { indiaToday } from './adminListing.js'
 import { isEmptyOrPlaceholder, scrapeEventWithFirecrawl } from './firecrawlService.js'
 import { invalidatePublicCache } from './publicCache.js'
 import { normalizeRegistrationStatus } from './registrationStatus.js'
+import { isGenericVenue, matchVenue } from './venueMatching.js'
 
 import { HttpError } from '../utils/httpError.js'
 
@@ -246,7 +247,7 @@ function tokenizeLocationWords(value) {
 }
 
 export function isGenericLocationOnly(value) {
-  if (isEmptyOrPlaceholder(value)) return true
+  if (isEmptyOrPlaceholder(value) || isGenericVenue(value)) return true
   const tokens = tokenizeLocationWords(value)
   if (!tokens.length) return true
   return tokens.every((token) => GENERIC_LOCATION_TOKENS.has(token))
@@ -319,7 +320,7 @@ function normalizeComparable(field, value) {
   return String(value)
 }
 
-export function applyRefreshGuardrails(event, scrapeResult, { now = new Date() } = {}) {
+export function applyRefreshGuardrails(event, scrapeResult, { now = new Date(), venues = null } = {}) {
   const nowIso = now.toISOString()
 
   // Guardrail (c): 404 or cancelled -> do not change event fields, flag needs_review & suggest status.
@@ -381,6 +382,11 @@ export function applyRefreshGuardrails(event, scrapeResult, { now = new Date() }
       continue
     }
 
+    if (event.venue_id && (field === 'venue_name' || field === 'address')) {
+      skippedLocked.push(field)
+      continue
+    }
+
     if (field === 'registration_status') {
       const incomingRaw = scrapedFields.registration_status
       const nextVal = normalizeComparable('registration_status', incomingRaw)
@@ -409,6 +415,25 @@ export function applyRefreshGuardrails(event, scrapeResult, { now = new Date() }
     // venue_name and address quality guards
     const decision = evaluateVenueOrAddressChange(event[field], scrapedFields[field])
     if (decision.action === 'apply') {
+      if (field === 'venue_name' && !event.venue_id && Array.isArray(venues) && venues.length > 0) {
+        const venueMatch = matchVenue(decision.value, scrapedFields.address, venues)
+        if (venueMatch.venue && venueMatch.confidence >= 0.85) {
+          updates.venue_id = venueMatch.venue.id
+          updates.venue_name = venueMatch.venue.name
+          if (venueMatch.venue.address && !manualFields.has('address')) {
+            updates.address = venueMatch.venue.address
+          }
+          changes.push({
+            event_id: event.id,
+            field,
+            old_value: normalizeComparable(field, event[field]),
+            new_value: venueMatch.venue.name,
+            source: 'firecrawl',
+            created_at: nowIso,
+          })
+          continue
+        }
+      }
       updates[field] = decision.value
       changes.push({
         event_id: event.id,
@@ -556,7 +581,16 @@ export async function refreshSingleEvent(
       { maxRetries, baseDelayMs: retryBaseMs, maxRetryWaitMs, sleep },
     )
     fromCache = Boolean(scrapeResult?.fromCache)
-    outcome = applyRefreshGuardrails(event, scrapeResult, { now })
+    let venues = null
+    if (!event.venue_id && supabase) {
+      try {
+        const { data: venueRows, error: venueErr } = await supabase.from('venues').select('id,name,address,city,aliases')
+        if (!venueErr && Array.isArray(venueRows)) venues = venueRows
+      } catch {
+        venues = null
+      }
+    }
+    outcome = applyRefreshGuardrails(event, scrapeResult, { now, venues })
   } catch (error) {
     // Count failed live scrape attempts (each thrown attempt without cache hit consumed a call attempt unless unconfigured/SSRF blocked).
     if (!error?.fromCache && error?.code !== 'firecrawl_not_configured' && error?.status !== 400) {

@@ -18,6 +18,17 @@ import { getSupabase } from '../services/supabase.js'
 import { seedDefaultCollaborations } from '../services/collaborationDefaults.js'
 import { duplicateMessage, findDuplicateEvents } from '../services/duplicateDetection.js'
 import { matchCommunity } from '../services/communityMatching.js'
+import { applyVenue, isGenericVenue, matchVenue } from '../services/venueMatching.js'
+import {
+  buildMergedVenueAliases,
+  deduplicateAliases,
+  getUnmatchedVenueGroups,
+  listVenuesWithStats,
+  venueLinkSchema,
+  venueMergeSchema,
+  venueSchema,
+  venueUpdateSchema,
+} from '../services/venueService.js'
 import {
   EVENT_IMAGE_COLUMNS,
   MAX_MANUAL_UPLOAD_BYTES,
@@ -72,7 +83,11 @@ adminRouter.use((request, response, next) => {
 })
 adminRouter.param('id', (request, response, next, id) => {
   if (!z.string().uuid().safeParse(id).success) {
-    const entity = request.path.startsWith('/communities/') ? 'Community ID' : 'Event ID'
+    const entity = request.path.startsWith('/communities/')
+      ? 'Community ID'
+      : request.path.startsWith('/venues/')
+        ? 'Venue ID'
+        : 'Event ID'
     return response.status(400).json({ error: { message: `${entity} must be a valid UUID.` } })
   }
   return next()
@@ -188,7 +203,7 @@ async function updateEventWithColumnFallback(supabase, id, updates) {
   return result
 }
 
-async function hostExternalBannerIfNeeded(supabase, target, { clearOnFailure = true, slugHint } = {}) {
+async function hostExternalBannerIfNeeded(supabase, target, { clearOnFailure = false, slugHint } = {}) {
   const candidateUrl = target?.banner_url
   if (!candidateUrl) {
     clearEventImageMetadata(target)
@@ -203,11 +218,11 @@ async function hostExternalBannerIfNeeded(supabase, target, { clearOnFailure = t
     applyEventImageResult(target, hosted, { originalUrl: candidateUrl })
   } catch (error) {
     console.warn('Could not mirror external event banner to storage:', error.message)
+    if (!target.original_banner_url) target.original_banner_url = candidateUrl
     if (clearOnFailure) {
-      if (!target.original_banner_url) target.original_banner_url = candidateUrl
       target.banner_url = null
-      clearEventImageMetadata(target)
     }
+    clearEventImageMetadata(target)
   }
 }
 
@@ -247,11 +262,11 @@ adminRouter.post('/import', async (request, response) => {
       } catch (error) {
         console.warn('Could not ingest imported banner image:', error.message)
         result.fields.original_banner_url = result.fields.original_banner_url || extractedBanner
-        result.fields.banner_url = null
+        result.fields.banner_url = extractedBanner
         clearEventImageMetadata(result.fields)
         result.warnings = [
           ...(result.warnings || []),
-          { field: 'banner_url', message: 'The event banner could not be fetched; the event can still be saved and will use the fallback artwork.' },
+          { field: 'banner_url', message: 'The event banner could not be hosted; using the original image URL as fallback.' },
         ]
       }
     }
@@ -284,12 +299,24 @@ adminRouter.post('/import', async (request, response) => {
     } catch (error) {
       console.warn('Community auto-matching failed:', error.message)
     }
+    let venueMatch = null
+    try {
+      const { data: venues, error: venueError } = await supabase
+        .from('venues')
+        .select('id,name,address,city,aliases')
+      if (!venueError && Array.isArray(venues) && venues.length > 0) {
+        venueMatch = matchVenue(result.fields.venue_name, result.fields.address, venues)
+      }
+    } catch (error) {
+      console.warn('Venue auto-matching failed:', error.message)
+    }
     return response.json({
       data: {
         ...result,
         duplicate: duplicates.find(({ match }) => match === 'source_url') || null,
         duplicates,
         community_match: communityMatch,
+        venue_match: venueMatch,
       },
     })
   } catch (error) {
@@ -448,18 +475,43 @@ adminRouter.get('/events/:id', async (request, response) => {
   }
 })
 
+async function resolveEventVenuePayload(supabase, payload, currentEvent = null) {
+  if (payload.venue_id) {
+    const { data: venue, error } = await supabase
+      .from('venues')
+      .select('id,name,address,city')
+      .eq('id', payload.venue_id)
+      .maybeSingle()
+    if (error) throw error
+    if (venue) {
+      return applyVenue(payload, venue)
+    }
+  }
+  if (Object.hasOwn(payload, 'venue_name') && isGenericVenue(payload.venue_name)) {
+    const rawTrimmed = typeof payload.venue_name === 'string' ? payload.venue_name.trim() : ''
+    if (rawTrimmed && currentEvent?.venue_name && !isGenericVenue(currentEvent.venue_name)) {
+      const copy = { ...payload }
+      delete copy.venue_name
+      return copy
+    }
+    return { ...payload, venue_id: null, venue_name: null }
+  }
+  return payload
+}
+
 adminRouter.post('/events', async (request, response) => {
   try {
     const parsed = eventSchema.safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ error: { message: `Review the event fields: ${parsed.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; ')}` } })
-    const fields = { ...parsed.data, status: 'draft', created_by: request.owner.id }
+    const supabase = getSupabase()
+    let fields = { ...parsed.data, status: 'draft', created_by: request.owner.id }
+    fields = await resolveEventVenuePayload(supabase, fields, null)
     if (!fields.timezone) fields.timezone = TZ
     if (fields.start_date && fields.start_time && fields.timezone) delete fields.start_at
     if (fields.end_date && fields.end_time && fields.timezone) delete fields.end_at
     const prepared = prepareEventUpdate({}, fields)
     if (prepared.error) return response.status(422).json({ error: { message: prepared.error } })
     Object.assign(fields, prepared.updates)
-    const supabase = getSupabase()
     // Never create a second copy silently; the administrator can confirm and retry.
     if (request.body?.allow_duplicate !== true) {
       const duplicates = await findDuplicateEvents(supabase, fields)
@@ -471,6 +523,7 @@ adminRouter.post('/events', async (request, response) => {
     if (Object.hasOwn(fields, 'community_id') && data?.id) {
       await syncEventCommunityLink(supabase, data.id, data.community_id || null)
     }
+    invalidateAdminVenuesCache()
     return response.status(201).json({ data })
   } catch (error) {
     return sendError(response, error)
@@ -493,7 +546,8 @@ adminRouter.patch('/events/:id', async (request, response) => {
       .eq('id', request.params.id).is('deleted_at', null).maybeSingle()
     if (readError) throw readError
     if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
-    const prepared = prepareEventUpdate(current, updates)
+    const resolvedUpdates = await resolveEventVenuePayload(supabase, updates, current)
+    const prepared = prepareEventUpdate(current, resolvedUpdates)
     if (prepared.error) return response.status(422).json({ error: { message: prepared.error } })
 
     const manualSet = Object.hasOwn(updates, 'manually_edited_fields')
@@ -535,6 +589,7 @@ adminRouter.patch('/events/:id', async (request, response) => {
     if (Object.hasOwn(updates, 'community_id')) {
       await syncEventCommunityLink(supabase, data.id, data.community_id || null)
     }
+    invalidateAdminVenuesCache()
     return response.json({ data })
   } catch (error) {
     return sendError(response, error)
@@ -992,101 +1047,307 @@ export function invalidateAdminVenuesCache() {
   venuesCache = { expiresAt: 0, data: null }
 }
 
-const SKIP_VENUES = new Set(['', 'not specified', 'tba', 'online', 'online only', 'online-only', 'virtual'])
+function sendVenueError(response, error, fallback = 'Could not complete venue action.') {
+  console.error('[admin][venues] Error:', {
+    code: error?.code || null,
+    message: error?.message || String(error),
+    details: error?.details || null,
+    hint: error?.hint || null,
+  })
+  if (error?.code === '23505') {
+    return response.status(409).json({ error: { message: 'A venue with that name already exists.' } })
+  }
+  const detail = ['42P01', '42703', 'PGRST204'].includes(error?.code)
+    ? 'Run pending database migrations in Supabase (010_venues.sql).'
+    : error?.message || fallback
+  return response.status(500).json({ error: { message: detail } })
+}
 
-adminRouter.get('/venues', async (_request, response) => {
+adminRouter.get('/venues', async (request, response) => {
   try {
-    const now = Date.now()
-    if (venuesCache.data && venuesCache.expiresAt > now) {
-      return response.json({ data: venuesCache.data })
+    const sort = ['name', 'events', 'upcoming', 'last'].includes(request.query.sort) ? request.query.sort : 'name'
+    const order = request.query.order === 'desc' ? 'desc' : 'asc'
+    const search = typeof request.query.search === 'string' ? request.query.search.trim().slice(0, 200) : ''
+    const data = await listVenuesWithStats(getSupabase(), { sort, order, search })
+    return response.json({ data })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.get('/venues/unmatched', async (_request, response) => {
+  try {
+    const data = await getUnmatchedVenueGroups(getSupabase())
+    return response.json({ data })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.post('/venues/mark-tba', async (request, response) => {
+  try {
+    const schema = z.object({
+      event_ids: z.array(z.string().uuid()).min(1).max(500),
+    })
+    const parsed = schema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Provide event_ids to mark as TBA.' } })
+    }
+    const { error } = await getSupabase()
+      .from('events')
+      .update({ venue_id: null, venue_name: null, updated_at: new Date().toISOString() })
+      .in('id', parsed.data.event_ids)
+    if (error) throw error
+    invalidateAdminVenuesCache()
+    return response.json({ data: { updated: parsed.data.event_ids.length } })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.post('/venues/merge', async (request, response) => {
+  try {
+    const parsed = venueMergeSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const { source_ids: rawSources, target_id: targetId } = parsed.data
+    const sourceIds = rawSources.filter((id) => id !== targetId)
+    if (sourceIds.length === 0) {
+      return response.status(400).json({ error: { message: 'Choose at least one source venue different from the target.' } })
     }
 
     const supabase = getSupabase()
-    // Only columns present in migrations 001-008. PostgREST cannot embed
-    // `communities(name)` unambiguously: events have both a direct
-    // community_id FK and the event_communities join table.
+    const { data: rows, error: fetchError } = await supabase
+      .from('venues')
+      .select('id,name,address,city,maps_url,aliases')
+      .in('id', [targetId, ...sourceIds])
+    if (fetchError) throw fetchError
+
+    const target = (rows || []).find((r) => r.id === targetId)
+    if (!target) return response.status(404).json({ error: { message: 'Target venue not found.' } })
+    const sources = (rows || []).filter((r) => sourceIds.includes(r.id))
+    if (sources.length === 0) return response.status(404).json({ error: { message: 'Source venues not found.' } })
+
+    const mergedAliases = buildMergedVenueAliases(sources, target)
+    const { data: updatedTarget, error: updateTargetError } = await supabase
+      .from('venues')
+      .update({ aliases: mergedAliases, updated_at: new Date().toISOString() })
+      .eq('id', targetId)
+      .select()
+      .single()
+    if (updateTargetError) throw updateTargetError
+
+    const eventUpdate = {
+      venue_id: targetId,
+      venue_name: target.name,
+      updated_at: new Date().toISOString(),
+    }
+    if (target.address) eventUpdate.address = target.address
+
+    const { error: moveError } = await supabase
+      .from('events')
+      .update(eventUpdate)
+      .in('venue_id', sourceIds)
+    if (moveError) throw moveError
+
+    const { error: deleteError } = await supabase
+      .from('venues')
+      .delete()
+      .in('id', sourceIds)
+    if (deleteError) throw deleteError
+
+    invalidateAdminVenuesCache()
+    return response.json({ data: updatedTarget })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.post('/venues', async (request, response) => {
+  try {
+    const parsed = venueSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const payload = {
+      ...parsed.data,
+      aliases: deduplicateAliases(parsed.data.aliases || [], parsed.data.name),
+    }
+    const { data, error } = await getSupabase()
+      .from('venues')
+      .insert(payload)
+      .select()
+      .single()
+    if (error) throw error
+    invalidateAdminVenuesCache()
+    return response.status(201).json({ data })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.get('/venues/:id/events', async (request, response) => {
+  try {
+    const supabase = getSupabase()
     const { data: rows, error } = await supabase
       .from('events')
-      .select('id,name,venue_name,address,city,start_date,start_time,organizer_name,registration_status,community_id')
+      .select('id,name,start_date,start_time,organizer_name,registration_status,community_id')
+      .eq('venue_id', request.params.id)
       .is('deleted_at', null)
       .order('start_date', { ascending: false, nullsFirst: false })
-      .limit(2000)
+      .limit(200)
     if (error) throw error
 
-    const communityIds = [...new Set((rows || []).map((row) => row.community_id).filter(Boolean))]
+    const communityIds = [...new Set((rows || []).map((r) => r.community_id).filter(Boolean))]
     const communityNames = new Map()
     if (communityIds.length) {
-      const { data: communityRows, error: communityError } = await supabase
+      const { data: commRows, error: commError } = await supabase
         .from('communities')
         .select('id,name')
         .in('id', communityIds)
-      if (communityError) throw communityError
-      for (const community of communityRows || []) communityNames.set(community.id, community.name)
+      if (commError) throw commError
+      for (const c of commRows || []) communityNames.set(c.id, c.name)
     }
 
-    const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-      timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date()).map((part) => [part.type, part.value]))
-    const todayStr = `${dateParts.year}-${dateParts.month}-${dateParts.day}`
-    const groups = new Map()
-
-    for (const row of rows || []) {
-      const rawName = String(row.venue_name || '').trim()
-      const normalized = rawName.toLowerCase().replace(/\s+/g, ' ')
-      if (SKIP_VENUES.has(normalized)) continue
-
-      let group = groups.get(normalized)
-      if (!group) {
-        group = {
-          venue_name: rawName,
-          address: String(row.address || '').trim(),
-          city: String(row.city || '').trim(),
-          total_count: 0,
-          upcoming_count: 0,
-          last_event_date: row.start_date || null,
-          events: [],
-        }
-        groups.set(normalized, group)
-      }
-
-      const addr = String(row.address || '').trim()
-      if (addr.length > group.address.length) group.address = addr
-      if (!group.city && row.city) group.city = String(row.city).trim()
-
-      group.total_count += 1
-      if (row.start_date && row.start_date >= todayStr) group.upcoming_count += 1
-      if (row.start_date && (!group.last_event_date || row.start_date > group.last_event_date)) {
-        group.last_event_date = row.start_date
-      }
-
-      group.events.push({
-        id: row.id,
-        name: row.name,
-        start_date: row.start_date,
-        start_time: row.start_time,
-        community_name: communityNames.get(row.community_id) || row.organizer_name || '',
-        registration_status: row.registration_status || 'Open',
-      })
-    }
-
-    const venues = [...groups.values()]
-      .sort((a, b) => b.total_count - a.total_count || a.venue_name.localeCompare(b.venue_name))
-    for (const venue of venues) {
-      venue.events.sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')))
-    }
-    venuesCache = { expiresAt: now + 60_000, data: venues }
-    return response.json({ data: venues })
+    const events = (rows || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      start_date: r.start_date,
+      start_time: r.start_time,
+      community_name: communityNames.get(r.community_id) || r.organizer_name || '',
+      registration_status: r.registration_status || 'Open',
+    }))
+    return response.json({ data: events })
   } catch (error) {
-    console.error('[admin][venues] Could not load venues:', {
-      code: error?.code || null,
-      message: error?.message || String(error),
-      details: error?.details || null,
-      hint: error?.hint || null,
-    })
-    const detail = ['42P01', '42703', 'PGRST204'].includes(error?.code)
-      ? 'Run pending database migrations in Supabase.'
-      : error?.message || 'Supabase query failed.'
-    return response.status(500).json({ error: { message: `Could not load venues: ${detail}` } })
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.post('/venues/:id/link', async (request, response) => {
+  try {
+    const parsed = venueLinkSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+
+    const supabase = getSupabase()
+    const { data: venue, error: venueError } = await supabase
+      .from('venues')
+      .select('id,name,address,city,aliases')
+      .eq('id', request.params.id)
+      .maybeSingle()
+    if (venueError) throw venueError
+    if (!venue) return response.status(404).json({ error: { message: 'Venue not found.' } })
+
+    const incomingNames = (parsed.data.venue_names || []).filter((n) => !isGenericVenue(n))
+    const nextAliases = deduplicateAliases([...(venue.aliases || []), ...incomingNames], venue.name)
+    const { error: aliasError } = await supabase
+      .from('venues')
+      .update({ aliases: nextAliases, updated_at: new Date().toISOString() })
+      .eq('id', venue.id)
+    if (aliasError) throw aliasError
+
+    const eventPatch = {
+      venue_id: venue.id,
+      venue_name: venue.name,
+      updated_at: new Date().toISOString(),
+    }
+    if (venue.address) eventPatch.address = venue.address
+
+    let linkedCount = 0
+    if (parsed.data.event_ids?.length) {
+      const { data: updatedRows, error: linkByIdError } = await supabase
+        .from('events')
+        .update(eventPatch)
+        .in('id', parsed.data.event_ids)
+        .is('deleted_at', null)
+        .select('id')
+      if (linkByIdError) throw linkByIdError
+      linkedCount += (updatedRows || []).length
+    }
+    if (incomingNames.length) {
+      const { data: updatedByName, error: linkByNameError } = await supabase
+        .from('events')
+        .update(eventPatch)
+        .in('venue_name', incomingNames)
+        .is('venue_id', null)
+        .is('deleted_at', null)
+        .select('id')
+      if (linkByNameError) throw linkByNameError
+      linkedCount += (updatedByName || []).length
+    }
+
+    invalidateAdminVenuesCache()
+    return response.json({ data: { venue: { ...venue, aliases: nextAliases }, linked_count: linkedCount } })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.patch('/venues/:id', async (request, response) => {
+  try {
+    const parsed = venueUpdateSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+
+    const supabase = getSupabase()
+    const { data: current, error: readError } = await supabase
+      .from('venues')
+      .select('id,name,address,aliases')
+      .eq('id', request.params.id)
+      .maybeSingle()
+    if (readError) throw readError
+    if (!current) return response.status(404).json({ error: { message: 'Venue not found.' } })
+
+    const updates = { ...parsed.data, updated_at: new Date().toISOString() }
+    const nextName = updates.name || current.name
+    if (Object.hasOwn(updates, 'aliases') || Object.hasOwn(updates, 'name')) {
+      updates.aliases = deduplicateAliases(updates.aliases ?? current.aliases ?? [], nextName)
+    }
+
+    const { data, error } = await supabase
+      .from('venues')
+      .update(updates)
+      .eq('id', request.params.id)
+      .select()
+      .single()
+    if (error) throw error
+
+    if (Object.hasOwn(updates, 'name') || Object.hasOwn(updates, 'address')) {
+      const eventPatch = { venue_name: data.name, updated_at: new Date().toISOString() }
+      if (data.address) eventPatch.address = data.address
+      const { error: syncError } = await supabase
+        .from('events')
+        .update(eventPatch)
+        .eq('venue_id', data.id)
+        .is('deleted_at', null)
+      if (syncError) throw syncError
+    }
+
+    invalidateAdminVenuesCache()
+    return response.json({ data })
+  } catch (error) {
+    return sendVenueError(response, error)
+  }
+})
+
+adminRouter.delete('/venues/:id', async (request, response) => {
+  try {
+    const supabase = getSupabase()
+    const { data, error } = await supabase
+      .from('venues')
+      .delete()
+      .eq('id', request.params.id)
+      .select('id')
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Venue not found.' } })
+    invalidateAdminVenuesCache()
+    return response.json({ data: { deleted: true, id: data.id } })
+  } catch (error) {
+    return sendVenueError(response, error)
   }
 })
 

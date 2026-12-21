@@ -96,7 +96,22 @@ export const adminApi = {
   createCommunity: (community) => request('/admin/communities', { method: 'POST', body: JSON.stringify(community) }),
   updateCommunity: (id, community) => request(`/admin/communities/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(community) }),
   deleteCommunity: (id) => request(`/admin/communities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  getVenues: (signal) => request('/admin/venues', { signal }),
+  getVenues: ({ sort = 'name', order = 'asc', search = '' } = {}, signal) => {
+    const params = new URLSearchParams()
+    if (sort) params.set('sort', sort)
+    if (order) params.set('order', order)
+    if (search) params.set('search', search)
+    const qs = params.toString()
+    return request(`/admin/venues${qs ? `?${qs}` : ''}`, { signal })
+  },
+  getUnmatchedVenues: (signal) => request('/admin/venues/unmatched', { signal }),
+  getVenueEvents: (id, signal) => request(`/admin/venues/${encodeURIComponent(id)}/events`, { signal }),
+  createVenue: (payload) => request('/admin/venues', { method: 'POST', body: JSON.stringify(payload) }),
+  updateVenue: (id, payload) => request(`/admin/venues/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteVenue: (id) => request(`/admin/venues/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  linkVenue: (id, payload) => request(`/admin/venues/${encodeURIComponent(id)}/link`, { method: 'POST', body: JSON.stringify(payload) }),
+  mergeVenues: (payload) => request('/admin/venues/merge', { method: 'POST', body: JSON.stringify(payload) }),
+  markVenuesTba: (eventIds) => request('/admin/venues/mark-tba', { method: 'POST', body: JSON.stringify({ event_ids: eventIds }) }),
   getCollaborations: (signal) => request('/admin/collaborations', { signal }),
   importDefaultCollaborations: () => request('/admin/collaborations/import-defaults', { method: 'POST' }),
   createCollaboration: (payload) => request('/admin/collaborations', { method: 'POST', body: JSON.stringify(payload) }),

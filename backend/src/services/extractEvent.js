@@ -5,6 +5,7 @@ import { safeFetchPage } from './safeFetch.js'
 import { normalizeEventType } from './eventType.js'
 import { finalizeImport } from './importReview.js'
 import { registrationStatusFromPage } from './registrationStatus.js'
+import { extractJsonLdImageUrls, isLikelyNonBannerImageUrl, selectBestBannerUrl } from './bannerSelection.js'
 
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null
 const defaultGeminiModel = 'gemini-3.8-flash'
@@ -205,15 +206,47 @@ export function platformFromUrl(value) {
   return host
 }
 
+const REGISTRATION_LINK_TEXT = /\b(?:register(?:\s+now|\s+here)?|rsvp(?:\s+now)?|book\s*(?:now|tickets?|seats?)|buy\s*tickets?|get\s*tickets?|apply\s*(?:now|here)|join\s*event|enroll\s*now)\b/i
+
+function extractRegistrationUrlFromDom($, finalUrl) {
+  let matched = null
+  $('a[href]').each((_index, element) => {
+    if (matched) return
+    const $el = $(element)
+    if ($el.closest('nav, footer').length > 0) return
+    const label = text($el.text()) || text($el.attr('aria-label')) || text($el.attr('title')) || ''
+    if (!REGISTRATION_LINK_TEXT.test(label)) return
+    const href = publicUrl($el.attr('href'), finalUrl)
+    if (!href) return
+    try {
+      const parsed = new URL(href)
+      if (/^\/(?:discover|explore|login|signin|sign-in|signup|sign-up|membership|about|contact|privacy|terms)\/?$/i.test(parsed.pathname)) {
+        return
+      }
+      matched = href
+    } catch {
+      // Ignore malformed URLs
+    }
+  })
+  return matched
+}
+
 export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   const $ = load(html)
   const jsonLd = findEventJsonLd($)
   const title = text(jsonLd?.name) || getMeta($, ['og:title', 'twitter:title']) || text($('h1').first().text()) || text($('title').text())
   const description = text(jsonLd?.description) || getMeta($, ['og:description', 'description', 'twitter:description'])
-  const imageValue = jsonLd?.image
-  const image = Array.isArray(imageValue)
-    ? scalar(imageValue[0]) || imageValue[0]?.url
-    : typeof imageValue === 'object' ? scalar(imageValue) || imageValue?.url : imageValue
+  const jsonLdImages = extractJsonLdImageUrls(jsonLd?.image)
+  const itempropImage = $('[itemprop="image"]').attr('content') || $('[itemprop="image"]').attr('src') || null
+  const metaImages = [
+    getMeta($, ['og:image:secure_url']),
+    getMeta($, ['og:image']),
+    getMeta($, ['twitter:image']),
+  ]
+  const posterDomImages = $('img[class*="poster" i], img[class*="event-banner" i], img[alt*="poster" i], img[data-testid*="poster" i]')
+    .map((_, el) => $(el).attr('src') || $(el).attr('data-src'))
+    .get()
+    .slice(0, 5)
   const location = jsonLd?.location
   const eventLocation = Array.isArray(location) ? location[0] : location
   const address = typeof eventLocation?.address === 'string'
@@ -225,8 +258,13 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   const organizer = Array.isArray(rawOrganizer) ? rawOrganizer[0] : rawOrganizer
   const offers = Array.isArray(jsonLd?.offers) ? jsonLd.offers : jsonLd?.offers ? [jsonLd.offers] : []
   const offer = offers[0]
-  const registrationUrl = offer?.url
+  const registrationUrl = offer?.url || extractRegistrationUrlFromDom($, finalUrl)
   const price = offer?.price != null && String(offer.price).trim() ? Number(offer.price) : Number.NaN
+  const jsonLdFeeType = Number.isFinite(price)
+    ? (price === 0 ? 'free' : 'paid')
+    : typeof jsonLd?.isAccessibleForFree === 'boolean'
+      ? (jsonLd.isAccessibleForFree ? 'free' : 'paid')
+      : null
   const organizerLogo = typeof organizer?.logo === 'string' ? organizer.logo : organizer?.logo?.url || organizer?.logo?.contentUrl
   const startValue = text(jsonLd?.startDate) || itempropDate($, 'startDate') || getMeta($, ['event:start_time', 'og:start_time', 'event:start_date', 'startDate'])
   const endValue = text(jsonLd?.endDate) || itempropDate($, 'endDate') || getMeta($, ['event:end_time', 'og:end_time', 'event:end_date', 'endDate'])
@@ -241,7 +279,10 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   const end = parseEventDate(endValue, sourceTimezone)
   // Source dates without an offset or explicit source timezone are assumed to be in Hyderabad local time.
   const timezone = eventTimezone
-  const banner = text(image) || getMeta($, ['og:image', 'twitter:image'])
+  const banner = selectBestBannerUrl(
+    [...jsonLdImages, itempropImage, ...metaImages, ...posterDomImages],
+    { baseUrl: finalUrl, organizerLogoUrl: organizerLogo },
+  )
   const performers = Array.isArray(jsonLd?.performer) ? jsonLd.performer : jsonLd?.performer ? [jsonLd.performer] : []
   const subEvents = Array.isArray(jsonLd?.subEvent) ? jsonLd.subEvent : jsonLd?.subEvent ? [jsonLd.subEvent] : []
   const rawSponsors = Array.isArray(jsonLd?.sponsor) ? jsonLd.sponsor : jsonLd?.sponsor ? [jsonLd.sponsor] : []
@@ -302,9 +343,9 @@ export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
     agenda_items: agendaItems,
     sponsors,
     registration_url: text(registrationUrl),
-    registration_fee_type: Number.isFinite(price) ? price === 0 ? 'free' : 'paid' : null,
+    registration_fee_type: jsonLdFeeType,
     registration_amount: Number.isFinite(price) ? price : null,
-    registration_currency: text(offer?.priceCurrency),
+    registration_currency: 'INR',
     registration_deadline: normalizeDate(offer?.validThrough || offer?.availabilityEnds),
     // Decided in finalizeImport from page labels, metadata and the deadline; never guessed here.
     registration_status: null,
@@ -420,6 +461,7 @@ function mergeResearchResult(extraction, research, sourceUrl, finalUrl) {
     if (['organizer_website', 'registration_url', 'banner_url'].includes(field)) {
       const safe = publicUrl(value, finalUrl)
       if (!safe) continue
+      if (field === 'banner_url' && isLikelyNonBannerImageUrl(safe, { organizerLogoUrl: fields.organizer_logo_url })) continue
       research.fields[field] = safe
     }
     if (field === 'speakers' || field === 'sponsors') {
@@ -498,11 +540,16 @@ export async function extractEventFromUrl(sourceUrl, { research = researchEventD
   } catch (error) {
     console.warn('Gemini event research unavailable; continuing with page metadata only.', safeGeminiError(error))
     // Gemini is optional: the import continues with page metadata only.
-    return finalizeImport({
+    const finalized = finalizeImport({
       ...extraction,
       research: { status: 'unavailable', model: process.env.GEMINI_MODEL?.trim() || defaultGeminiModel, source_urls: [sourceUrl, finalUrl] },
       warnings: [...extraction.warnings, { field: 'research', message: 'AI research is unavailable. This import uses only public page metadata.' }],
     })
+    if (!finalized.fields.registration_fee_type) finalized.fields.registration_fee_type = 'unknown'
+    return finalized
   }
-  return finalizeImport(mergeResearchResult(extraction, enhanced, sourceUrl, finalUrl), enhanced.analysis)
+  const finalized = finalizeImport(mergeResearchResult(extraction, enhanced, sourceUrl, finalUrl), enhanced.analysis)
+  if (!finalized.fields.registration_fee_type) finalized.fields.registration_fee_type = 'unknown'
+  finalized.fields.registration_currency = 'INR'
+  return finalized
 }

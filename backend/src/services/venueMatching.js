@@ -37,7 +37,7 @@ const NOISE_WORDS = new Set([
 ])
 
 const FLOOR_PATTERN = /\b(?:\d+(?:st|nd|rd|th)?\s+floor|floor\s+\d+)\b/gi
-const UNIT_NO_PATTERN = /\b(?:block|tower)\s+[a-z0-9]+\b/gi
+const UNIT_NO_PATTERN = /\b(?:building|block|tower)\s+[a-z0-9]+\b/gi
 
 function stripDiacritics(value) {
   return String(value || '')
@@ -98,6 +98,11 @@ export function isGenericVenue(str) {
   return false
 }
 
+function nameTokens(str) {
+  const norm = normalizeVenue(str)
+  return norm ? norm.split(/\s+/).filter(Boolean) : []
+}
+
 function significantTokens(str) {
   const norm = normalizeVenue(str)
   if (!norm) return []
@@ -151,11 +156,11 @@ function scoreCandidate(rawName, rawAddress, venue) {
     }
   }
 
-  const inputNameTokens = significantTokens(rawName)
-  const venueNameTokens = significantTokens(venue?.name || '')
+  const inputNameTokens = nameTokens(rawName)
+  const venueNameTokens = nameTokens(venue?.name || '')
   const nameTokensToCheck = [
     venueNameTokens,
-    ...aliases.map((a) => significantTokens(a)),
+    ...aliases.map((a) => nameTokens(a)),
   ].filter((list) => list.length > 0)
 
   let bestNameJaccard = 0

@@ -1,4 +1,5 @@
 import { eventDateTimeInIndia, format12HourTime, INDIA_TIME_ZONE } from './times.js'
+import { isGenericVenue } from './venueDisplay.js'
 
 function dateParts(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null
@@ -62,12 +63,13 @@ function isCancelled(event) {
 
 function venueFor(event) {
   if (event.attendance_mode === 'online') return event.online_details ? `Online · ${event.online_details}` : 'Online event'
-  const venue = event.venue_name?.trim() || event.city?.trim() || ''
+  const rawVenue = event.venue_name?.trim()
+  const venue = rawVenue && !isGenericVenue(rawVenue) ? rawVenue : ''
   if (event.attendance_mode === 'mixed') {
-    const inPerson = venue || 'In-person venue not confirmed'
+    const inPerson = venue || 'Venue to be announced'
     return `Hybrid · ${inPerson} · ${event.online_details ? `Online · ${event.online_details}` : 'Online details not confirmed'}`
   }
-  return venue || ''
+  return venue || 'Venue to be announced'
 }
 
 export function createWeeklyUpdate(events, { startDate, endDate, includePast = false, today = indiaDateString() }) {

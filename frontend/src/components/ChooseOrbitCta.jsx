@@ -8,14 +8,14 @@ const ORBIT_PATHS = [
   {
     id: 'attending',
     label: "I'm attending",
-    to: '/events',
+    to: '/attending',
     Icon: Compass,
     primary: true,
   },
   {
     id: 'hosting',
     label: "I'm hosting",
-    to: '/admin/login',
+    to: '/hosting',
     Icon: CalendarPlus,
     primary: false,
   },

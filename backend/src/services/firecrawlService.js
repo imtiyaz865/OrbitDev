@@ -2,11 +2,93 @@ import { TZ } from '../config/timezone.js'
 import { parseEventDate, platformFromUrl, publicUrl, validLocalDateTime } from './extractEvent.js'
 import { predictEventType } from './eventType.js'
 import { normalizeRegistrationStatus } from './registrationStatus.js'
+import { selectBestBannerUrl } from './bannerSelection.js'
 import { validatePublicUrl } from './safeFetch.js'
 import { HttpError } from '../utils/httpError.js'
 
 const DEFAULT_FIRECRAWL_URL = 'https://api.firecrawl.dev/v2/scrape'
 const DEFAULT_TIMEOUT_MS = 15_000
+const DEFAULT_CACHE_TTL_MS = 15 * 60_000
+const MAX_CACHE_ENTRIES = 200
+const TRACKING_QUERY_PARAMS = new Set([
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
+  'fbclid', 'gclid', 'mc_cid', 'mc_eid', 'igshid', 'si',
+])
+
+const scrapeCache = new Map()
+const inFlightScrapes = new Map()
+const firecrawlTelemetry = {
+  requests_total: 0,
+  requests_success: 0,
+  requests_failed: 0,
+  cache_hits: 0,
+  cache_misses: 0,
+  deduplicated_requests: 0,
+  retry_attempts: 0,
+  total_response_ms: 0,
+  status_counts: {},
+  operations: {},
+}
+
+export function normalizeScrapeCacheKey(rawUrl) {
+  const parsed = new URL(rawUrl)
+  parsed.hash = ''
+  const kept = []
+  for (const [key, value] of parsed.searchParams.entries()) {
+    if (!TRACKING_QUERY_PARAMS.has(key.toLowerCase())) {
+      kept.push([key, value])
+    }
+  }
+  kept.sort(([a], [b]) => a.localeCompare(b))
+  parsed.search = ''
+  for (const [key, value] of kept) {
+    parsed.searchParams.append(key, value)
+  }
+  if (parsed.pathname.length > 1 && parsed.pathname.endsWith('/')) {
+    parsed.pathname = parsed.pathname.slice(0, -1)
+  }
+  return parsed.href
+}
+
+export function getFirecrawlTelemetry() {
+  const avgMs = firecrawlTelemetry.requests_total > 0
+    ? Math.round(firecrawlTelemetry.total_response_ms / firecrawlTelemetry.requests_total)
+    : 0
+  const totalLookups = firecrawlTelemetry.cache_hits + firecrawlTelemetry.cache_misses
+  const cacheHitRate = totalLookups > 0
+    ? Number((firecrawlTelemetry.cache_hits / totalLookups).toFixed(3))
+    : 0
+  return {
+    ...firecrawlTelemetry,
+    avg_response_ms: avgMs,
+    cache_hit_rate: cacheHitRate,
+    requests_saved: firecrawlTelemetry.cache_hits + firecrawlTelemetry.deduplicated_requests,
+  }
+}
+
+export function resetFirecrawlState() {
+  scrapeCache.clear()
+  inFlightScrapes.clear()
+  firecrawlTelemetry.requests_total = 0
+  firecrawlTelemetry.requests_success = 0
+  firecrawlTelemetry.requests_failed = 0
+  firecrawlTelemetry.cache_hits = 0
+  firecrawlTelemetry.cache_misses = 0
+  firecrawlTelemetry.deduplicated_requests = 0
+  firecrawlTelemetry.retry_attempts = 0
+  firecrawlTelemetry.total_response_ms = 0
+  firecrawlTelemetry.status_counts = {}
+  firecrawlTelemetry.operations = {}
+}
+
+function setCachedScrape(key, value) {
+  while (scrapeCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = scrapeCache.keys().next().value
+    if (oldest === undefined) break
+    scrapeCache.delete(oldest)
+  }
+  scrapeCache.set(key, { value, cachedAt: Date.now() })
+}
 
 const PLACEHOLDER_PATTERN = /^(?:not[\s_-]?specified|not[\s_-]?announced|unknown|n\/?a|none|null|undefined|tbd|tba|to be (?:announced|confirmed)|nil|-+|\/(?:null|email|undefined|none))$/i
 const VENUE_PLACEHOLDER_PATTERN = /\b(?:to be (?:announced|confirmed|decided|shared)|will be (?:shared|announced|confirmed)|venue\s+(?:tba|tbd)|schedule will be shared)\b/i
@@ -28,10 +110,18 @@ export const FIRECRAWL_EVENT_SCHEMA = {
       enum: ['open', 'closed', 'sold_out', 'waitlist', 'cancelled'],
       description: 'Current registration or ticket availability status.',
     },
-    registration_url: { type: 'string', description: 'Direct URL to register or buy tickets.' },
-    banner_image_url: { type: 'string', description: 'Main event banner, cover, or hero image URL.' },
+    registration_url: {
+      type: 'string',
+      description: 'Direct URL to register, RSVP, apply, or buy tickets for this event (never return generic navigation links like /discover, /explore, /login, /signup, or /membership). Return null if not found.',
+    },
+    banner_image_url: { type: 'string', description: 'Direct URL of the event-specific poster, cover, or banner image (do NOT return a site logo, favicon, avatar, or generic website hero background).' },
     organizer_name: { type: 'string', description: 'Name of the organizing community, company, or host.' },
-    price: { type: 'string', description: 'Ticket price or fee (e.g. "Free", "₹499", "$25").' },
+    price: { type: 'string', description: 'Ticket price or fee (e.g. "Free", "₹499", "$25", or null if not stated).' },
+    registration_fee_type: {
+      type: 'string',
+      enum: ['free', 'paid', 'donation', 'unknown'],
+      description: 'Classify as "free" only if explicitly free/₹0/$0, "paid" if tickets or entry require payment, "donation" if pay-what-you-want, or "unknown" if fee information is not stated.',
+    },
   },
 }
 
@@ -88,7 +178,7 @@ export function parsePrice(value) {
   }
   const text = sanitizeText(value, { maxLength: 120 })
   if (!text) return null
-  if (/\bfree\b|\bno fee\b|\bcomplimentary\b/i.test(text)) {
+  if (/\bfree\b|\bno fee\b|\bcomplimentary\b|\bno cost\b/i.test(text)) {
     return { registration_fee_type: 'free', registration_amount: 0, registration_currency: null }
   }
   if (/\bdonation\b|\bpay what you\b/i.test(text)) {
@@ -103,7 +193,12 @@ export function parsePrice(value) {
     else if (text.includes('£')) currency = 'GBP'
   }
   const amountMatch = text.replace(/,/g, '').match(/(\d+(?:\.\d{1,2})?)/)
-  if (!amountMatch) return null
+  if (!amountMatch) {
+    if (/\b(?:paid|ticketed|entry fee|registration fee|tickets? required)\b/i.test(text)) {
+      return { registration_fee_type: 'paid', registration_amount: null, registration_currency: currency }
+    }
+    return null
+  }
   const amount = Number(amountMatch[1])
   if (!Number.isFinite(amount) || amount < 0) return null
   return {
@@ -111,6 +206,67 @@ export function parsePrice(value) {
     registration_amount: amount,
     registration_currency: currency,
   }
+}
+
+const NON_REGISTRATION_PATH_PATTERN = /^\/(?:discover|explore|login|signin|sign-in|signup|sign-up|membership|about|contact|privacy|terms|pricing|help|support|faq|home)?\/?$/i
+
+export function isLikelyNonRegistrationUrl(value, sourceUrl) {
+  if (!value) return true
+  try {
+    const parsed = new URL(value)
+    if (NON_REGISTRATION_PATH_PATTERN.test(parsed.pathname)) {
+      // Allow the event's own root/canonical URL only if it is NOT a generic platform path
+      if (sourceUrl) {
+        const src = new URL(sourceUrl)
+        if (parsed.origin === src.origin && parsed.pathname === '/' && src.pathname === '/') {
+          return false
+        }
+      }
+      return true
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
+function normalizeFeeType(value) {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  if (['free', 'paid', 'donation', 'unknown'].includes(normalized)) return normalized
+  return null
+}
+
+function extractJsonLdOfferDetails(metadata = {}) {
+  const rawList = Array.isArray(metadata?.jsonLd)
+    ? metadata.jsonLd
+    : metadata?.jsonLd && typeof metadata.jsonLd === 'object'
+      ? [metadata.jsonLd]
+      : []
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue
+    const types = Array.isArray(entry['@type']) ? entry['@type'] : [entry['@type']]
+    if (!types.some((type) => /event$/i.test(type || ''))) continue
+    const offers = Array.isArray(entry.offers) ? entry.offers : entry.offers ? [entry.offers] : []
+    const offer = offers.find((item) => item && typeof item === 'object') || null
+    const price = offer?.price != null && String(offer.price).trim() !== ''
+      ? Number(offer.price)
+      : Number.NaN
+    const feeType = Number.isFinite(price)
+      ? (price === 0 ? 'free' : 'paid')
+      : typeof entry.isAccessibleForFree === 'boolean'
+        ? (entry.isAccessibleForFree ? 'free' : 'paid')
+        : null
+    return {
+      url: typeof offer?.url === 'string' ? offer.url : null,
+      feeType,
+      amount: Number.isFinite(price) && price >= 0 ? price : null,
+      currency: typeof offer?.priceCurrency === 'string' && offer.priceCurrency.trim()
+        ? offer.priceCurrency.trim().toUpperCase()
+        : null,
+    }
+  }
+  return { url: null, feeType: null, amount: null, currency: null }
 }
 
 function indiaToday(now = new Date()) {
@@ -177,8 +333,18 @@ export function normalizeFirecrawlExtraction(raw = {}, { sourceUrl, finalUrl = s
   const venueName = sanitizeText(raw.venue_name, { maxLength: 240 })
   const venueAddress = sanitizeText(raw.venue_address, { maxLength: 500 })
   const organizerName = sanitizeText(raw.organizer_name, { maxLength: 240 })
-  const registrationUrl = sanitizePublicHttpUrl(raw.registration_url, finalUrl)
-  const bannerUrl = sanitizePublicHttpUrl(raw.banner_image_url || metadata.ogImage, finalUrl)
+  const jsonLdOffer = extractJsonLdOfferDetails(metadata)
+  const rawRegistrationUrl = sanitizePublicHttpUrl(raw.registration_url, finalUrl)
+  const safeRawRegistrationUrl = rawRegistrationUrl && !isLikelyNonRegistrationUrl(rawRegistrationUrl, finalUrl)
+    ? rawRegistrationUrl
+    : null
+  const jsonLdRegistrationUrl = sanitizePublicHttpUrl(jsonLdOffer.url, finalUrl)
+  const registrationUrl = safeRawRegistrationUrl
+    || (jsonLdRegistrationUrl && !isLikelyNonRegistrationUrl(jsonLdRegistrationUrl, finalUrl) ? jsonLdRegistrationUrl : null)
+  const bannerUrl = selectBestBannerUrl(
+    [raw.banner_image_url, metadata.ogImage, metadata.twitterImage],
+    { baseUrl: finalUrl },
+  )
 
   const startRaw = sanitizeText(raw.start_datetime, { maxLength: 100 })
   const endRaw = sanitizeText(raw.end_datetime, { maxLength: 100 })
@@ -199,6 +365,14 @@ export function normalizeFirecrawlExtraction(raw = {}, { sourceUrl, finalUrl = s
     : normalizeRegistrationStatus(rawStatusText)
 
   const priceInfo = parsePrice(raw.price)
+  const explicitFeeType = normalizeFeeType(raw.registration_fee_type)
+  const resolvedFeeType = priceInfo?.registration_fee_type
+    || (explicitFeeType && explicitFeeType !== 'unknown' ? explicitFeeType : null)
+    || jsonLdOffer.feeType
+    || explicitFeeType
+    || 'unknown'
+  const resolvedAmount = priceInfo?.registration_amount ?? jsonLdOffer.amount ?? null
+  const resolvedCurrency = 'INR'
 
   const fields = {
     name: title,
@@ -216,9 +390,9 @@ export function normalizeFirecrawlExtraction(raw = {}, { sourceUrl, finalUrl = s
     city: extractCityFromAddress(venueAddress),
     organizer_name: organizerName,
     registration_url: registrationUrl,
-    registration_fee_type: priceInfo?.registration_fee_type || null,
-    registration_amount: priceInfo?.registration_amount ?? null,
-    registration_currency: priceInfo?.registration_currency || null,
+    registration_fee_type: resolvedFeeType,
+    registration_amount: resolvedAmount,
+    registration_currency: resolvedCurrency,
     registration_status: normalizedRegistrationStatus,
     banner_url: bannerUrl,
     original_banner_url: bannerUrl,
@@ -271,6 +445,11 @@ export async function scrapeEventWithFirecrawl(
     apiKey = process.env.FIRECRAWL_API_KEY?.trim(),
     apiUrl = process.env.FIRECRAWL_API_URL?.trim() || DEFAULT_FIRECRAWL_URL,
     timeoutMs = Number(process.env.FIRECRAWL_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS,
+    cacheTtlMs = Number(process.env.FIRECRAWL_CACHE_TTL_MS) || DEFAULT_CACHE_TTL_MS,
+    forceRefresh = false,
+    operation = 'import',
+    maxRetries = 2,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     fetchImpl = fetch,
     supabase = null,
     dryRun = false,
@@ -284,96 +463,160 @@ export async function scrapeEventWithFirecrawl(
     throw error
   }
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new Error('Firecrawl request timed out.')), timeoutMs)
-  let response
-  let payload
-  try {
-    response = await fetchImpl(apiUrl, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        url: validatedUrl,
-        formats: [
-          {
-            type: 'json',
-            schema: FIRECRAWL_EVENT_SCHEMA,
-            prompt: 'Extract event metadata accurately. Use null for missing fields. For registration_status use one of open, closed, sold_out, waitlist, cancelled.',
+  const cacheKey = normalizeScrapeCacheKey(validatedUrl)
+  if (!forceRefresh && cacheTtlMs > 0) {
+    const cached = scrapeCache.get(cacheKey)
+    if (cached && (Date.now() - cached.cachedAt) < cacheTtlMs) {
+      firecrawlTelemetry.cache_hits += 1
+      return cached.value
+    }
+    if (cached) scrapeCache.delete(cacheKey)
+  }
+  firecrawlTelemetry.cache_misses += 1
+
+  if (!forceRefresh && inFlightScrapes.has(cacheKey)) {
+    firecrawlTelemetry.deduplicated_requests += 1
+    return inFlightScrapes.get(cacheKey)
+  }
+
+  const executeScrape = async () => {
+    let lastError = null
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (attempt > 0) {
+        firecrawlTelemetry.retry_attempts += 1
+        const jitter = Math.floor(Math.random() * 250)
+        const backoffMs = lastError?.retryAfterMs || (Math.min(4000, 500 * (2 ** (attempt - 1))) + jitter)
+        await sleep(backoffMs)
+      }
+
+      const startedAt = Date.now()
+      firecrawlTelemetry.requests_total += 1
+      firecrawlTelemetry.operations[operation] = (firecrawlTelemetry.operations[operation] || 0) + 1
+
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(new Error('Firecrawl request timed out.')), timeoutMs)
+      let response
+      let payload
+      try {
+        response = await fetchImpl(apiUrl, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${apiKey}`,
           },
-        ],
-        onlyMainContent: false,
-        timeout: timeoutMs,
-      }),
-    })
-    payload = await response.json().catch(() => null)
-  } catch (error) {
-    await recordFirecrawlUsage(supabase, { success: false, dryRun })
-    if (error?.name === 'AbortError' || /timed out/i.test(error?.message || '')) {
-      const timeoutError = new HttpError(408, 'Firecrawl extraction timed out.')
-      timeoutError.code = 'ETIMEDOUT'
-      throw timeoutError
+          body: JSON.stringify({
+            url: validatedUrl,
+            formats: [
+              {
+                type: 'json',
+                schema: FIRECRAWL_EVENT_SCHEMA,
+                prompt: 'Extract event metadata accurately. Use null for missing fields. For registration_status use one of open, closed, sold_out, waitlist, cancelled. For registration_url extract the direct registration, ticket, or application URL (never generic site navigation like /discover or /login). For registration_fee_type use "free" only when explicitly free, "paid" when tickets or entry cost money, "donation" for pay-what-you-want, and "unknown" when fee information is not stated.',
+              },
+            ],
+            onlyMainContent: false,
+            timeout: timeoutMs,
+          }),
+        })
+        payload = await response.json().catch(() => null)
+      } catch (error) {
+        firecrawlTelemetry.total_response_ms += Date.now() - startedAt
+        firecrawlTelemetry.requests_failed += 1
+        await recordFirecrawlUsage(supabase, { success: false, dryRun })
+        if (error?.name === 'AbortError' || /timed out/i.test(error?.message || '')) {
+          const timeoutError = new HttpError(408, 'Firecrawl extraction timed out.')
+          timeoutError.code = 'ETIMEDOUT'
+          lastError = timeoutError
+          if (attempt < maxRetries) continue
+          throw timeoutError
+        }
+        const networkError = new HttpError(502, `Firecrawl request failed: ${redactSecrets(error?.message, apiKey)}`)
+        networkError.code = error?.code || 'FIRECRAWL_NETWORK_ERROR'
+        lastError = networkError
+        if (attempt < maxRetries) continue
+        throw networkError
+      } finally {
+        clearTimeout(timer)
+      }
+
+      firecrawlTelemetry.total_response_ms += Date.now() - startedAt
+      const statusBucket = `${Math.floor((response.status || 502) / 100)}xx`
+      firecrawlTelemetry.status_counts[statusBucket] = (firecrawlTelemetry.status_counts[statusBucket] || 0) + 1
+
+      if (!response.ok || !payload?.success) {
+        firecrawlTelemetry.requests_failed += 1
+        await recordFirecrawlUsage(supabase, { success: false, dryRun })
+        const status = response.status || 502
+        const errMsg = redactSecrets(payload?.error || payload?.message || `Firecrawl returned HTTP ${status}`, apiKey)
+        const err = new HttpError(status >= 400 && status < 600 ? status : 502, errMsg)
+        err.status = status
+        err.isRateLimit = status === 429 || /rate limit/i.test(errMsg)
+        if (err.isRateLimit) {
+          err.retryAfterMs = parseRetryAfterMs(response, errMsg)
+        }
+        lastError = err
+        const isTransient = status === 429 || status >= 500
+        if (isTransient && attempt < maxRetries) continue
+        throw err
+      }
+
+      firecrawlTelemetry.requests_success += 1
+      await recordFirecrawlUsage(supabase, { success: true, dryRun })
+
+      const data = payload.data || {}
+      const metadata = data.metadata || {}
+      const statusCode = Number(metadata.statusCode) || 200
+      const finalUrl = sanitizePublicHttpUrl(metadata.sourceURL, validatedUrl) || validatedUrl
+
+      if (statusCode === 404 || statusCode === 410) {
+        return {
+          statusCode,
+          notFound: true,
+          isCancelled: false,
+          isEmpty: true,
+          rawStatus: null,
+          fields: null,
+          metadata,
+          finalUrl,
+        }
+      }
+
+      if (statusCode >= 400) {
+        const pageError = new HttpError(422, `Target page returned HTTP ${statusCode}.`)
+        pageError.statusCode = statusCode
+        throw pageError
+      }
+
+      const rawJson = data.json && typeof data.json === 'object' ? data.json : {}
+      const normalized = normalizeFirecrawlExtraction(rawJson, { sourceUrl: validatedUrl, finalUrl, metadata })
+
+      const result = {
+        statusCode,
+        notFound: false,
+        finalUrl,
+        metadata,
+        raw: rawJson,
+        ...normalized,
+      }
+      if (!result.isEmpty && cacheTtlMs > 0) {
+        setCachedScrape(cacheKey, result)
+      }
+      return result
     }
-    const networkError = new HttpError(502, `Firecrawl request failed: ${redactSecrets(error?.message, apiKey)}`)
-    networkError.code = error?.code || 'FIRECRAWL_NETWORK_ERROR'
-    throw networkError
+    throw lastError
+  }
+
+  const promise = executeScrape()
+  if (!forceRefresh) {
+    inFlightScrapes.set(cacheKey, promise)
+  }
+  try {
+    return await promise
   } finally {
-    clearTimeout(timer)
-  }
-
-  if (!response.ok || !payload?.success) {
-    await recordFirecrawlUsage(supabase, { success: false, dryRun })
-    const status = response.status || 502
-    const errMsg = redactSecrets(payload?.error || payload?.message || `Firecrawl returned HTTP ${status}`, apiKey)
-    const err = new HttpError(status >= 400 && status < 600 ? status : 502, errMsg)
-    err.status = status
-    err.isRateLimit = status === 429 || /rate limit/i.test(errMsg)
-    if (err.isRateLimit) {
-      err.retryAfterMs = parseRetryAfterMs(response, errMsg)
+    if (inFlightScrapes.get(cacheKey) === promise) {
+      inFlightScrapes.delete(cacheKey)
     }
-    throw err
-  }
-
-  await recordFirecrawlUsage(supabase, { success: true, dryRun })
-
-  const data = payload.data || {}
-  const metadata = data.metadata || {}
-  const statusCode = Number(metadata.statusCode) || 200
-  const finalUrl = sanitizePublicHttpUrl(metadata.sourceURL, validatedUrl) || validatedUrl
-
-  if (statusCode === 404 || statusCode === 410) {
-    return {
-      statusCode,
-      notFound: true,
-      isCancelled: false,
-      isEmpty: true,
-      rawStatus: null,
-      fields: null,
-      metadata,
-      finalUrl,
-    }
-  }
-
-  if (statusCode >= 400) {
-    const pageError = new HttpError(422, `Target page returned HTTP ${statusCode}.`)
-    pageError.statusCode = statusCode
-    throw pageError
-  }
-
-  const rawJson = data.json && typeof data.json === 'object' ? data.json : {}
-  const normalized = normalizeFirecrawlExtraction(rawJson, { sourceUrl: validatedUrl, finalUrl, metadata })
-
-  return {
-    statusCode,
-    notFound: false,
-    finalUrl,
-    metadata,
-    raw: rawJson,
-    ...normalized,
   }
 }
 

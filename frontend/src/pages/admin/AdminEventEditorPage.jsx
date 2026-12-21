@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, ArrowUpRight, History, Image as ImageIcon, Pl
 import { Link, useParams } from 'react-router-dom'
 import { TimeField } from '../../components/TimeField.jsx'
 import { CommunitySelect } from '../../components/admin/CommunitySelect.jsx'
+import { VenueSelect } from '../../components/admin/VenueSelect.jsx'
 import { adminApi } from '../../services/adminApi.js'
 import { runSingleSubmission } from '../../utils/singleSubmission.js'
 import { classifyEventType, eventTypeOptions } from '../../utils/eventType.js'
@@ -17,7 +18,7 @@ const LOCKABLE_FIELDS = new Set([
   'venue_name', 'address', 'city', 'attendance_mode', 'online_details',
   'registration_status', 'registration_url', 'start_date', 'start_time',
   'end_date', 'end_time', 'name', 'description', 'organizer_name',
-  'banner_url', 'registration_fee_type', 'registration_amount', 'registration_currency',
+  'banner_url', 'registration_fee_type', 'registration_amount',
 ])
 // Existing database values; the select keeps any other stored value as an extra option.
 const VERIFICATION_OPTIONS = [['needs_review', 'Needs review'], ['verified', 'Verified'], ['unverified', 'Unverified']]
@@ -252,6 +253,8 @@ export function AdminEventEditorPage() {
   const [invalidTimes, setInvalidTimes] = useState({})
   const [communities, setCommunities] = useState([])
   const [communitiesLoading, setCommunitiesLoading] = useState(true)
+  const [venues, setVenues] = useState([])
+  const [venuesLoading, setVenuesLoading] = useState(true)
   const [changes, setChanges] = useState([])
   const submissionLock = useRef(false)
   const bannerUploadInputRef = useRef(null)
@@ -266,6 +269,14 @@ export function AdminEventEditorPage() {
       .catch(() => {})
       .finally(() => {
         if (!controller.signal.aborted) setCommunitiesLoading(false)
+      })
+    adminApi.getVenues({ sort: 'name', order: 'asc' }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setVenues(Array.isArray(res) ? res : res?.data || [])
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setVenuesLoading(false)
       })
     function applyServerImageUpdate(updatedRecord) {
     const imageFields = [
@@ -664,7 +675,36 @@ export function AdminEventEditorPage() {
           </div>
           <div className="editor-field-grid">
             <label className="admin-field"><span className="field-label-row">Attendance<FieldLock field="attendance_mode" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><select value={event.attendance_mode || ''} onChange={(inputEvent) => updateField('attendance_mode', inputEvent.target.value)}><option value="">Not specified</option><option value="offline">In person</option><option value="online">Online</option><option value="mixed">Hybrid</option></select></label>
-            <label className="admin-field"><span className="field-label-row">Venue<FieldLock field="venue_name" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.venue_name || ''} onChange={(inputEvent) => updateField('venue_name', inputEvent.target.value)} /></label>
+            <div className="editor-field-full">
+              <VenueSelect
+                venues={venues}
+                loading={venuesLoading}
+                value={event.venue_id || null}
+                venueName={event.venue_name || ''}
+                address={event.address || ''}
+                onSelectVenue={(venue) => {
+                  if (venue) {
+                    setEvent((current) => ({
+                      ...current,
+                      venue_id: venue.id,
+                      venue_name: venue.name,
+                      address: venue.address || current.address || null,
+                      city: venue.city || current.city || 'Hyderabad',
+                    }))
+                  } else {
+                    setEvent((current) => ({
+                      ...current,
+                      venue_id: null,
+                      venue_name: '',
+                    }))
+                  }
+                }}
+                onCustomChange={(field, val) => updateField(field, val)}
+                onVenueCreated={(created) => {
+                  setVenues((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
+                }}
+              />
+            </div>
             <div className="editor-field-full">
               <CommunitySelect
                 communities={communities}
@@ -737,9 +777,18 @@ export function AdminEventEditorPage() {
             <label className="admin-field"><span className="field-label-row">City<FieldLock field="city" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.city || ''} onChange={(inputEvent) => updateField('city', inputEvent.target.value)} /></label>
             <label className="admin-field editor-field-full"><span className="field-label-row">Online details<FieldLock field="online_details" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><textarea rows="3" value={event.online_details || ''} onChange={(inputEvent) => updateField('online_details', inputEvent.target.value)} /></label>
             <label className="admin-field editor-field-full"><span className="field-label-row">Registration URL<FieldLock field="registration_url" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input type="url" value={event.registration_url || ''} onChange={(inputEvent) => updateField('registration_url', inputEvent.target.value)} /></label>
-            <label className="admin-field"><span className="field-label-row">Fee type<FieldLock field="registration_fee_type" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.registration_fee_type || ''} onChange={(inputEvent) => updateField('registration_fee_type', inputEvent.target.value)} /></label>
+            <label className="admin-field"><span className="field-label-row">Fee type<FieldLock field="registration_fee_type" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>
+              <select value={event.registration_fee_type || 'unknown'} onChange={(inputEvent) => updateField('registration_fee_type', inputEvent.target.value)}>
+                <option value="unknown">Unknown</option>
+                <option value="free">Free</option>
+                <option value="paid">Paid</option>
+                <option value="donation">Donation</option>
+                {event.registration_fee_type && !['unknown', 'free', 'paid', 'donation'].includes(event.registration_fee_type) && (
+                  <option value={event.registration_fee_type}>{event.registration_fee_type}</option>
+                )}
+              </select>
+            </label>
             <label className="admin-field"><span className="field-label-row">Fee amount<FieldLock field="registration_amount" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input type="number" min="0" step="any" value={event.registration_amount ?? ''} onChange={(inputEvent) => updateField('registration_amount', inputEvent.target.value)} /></label>
-            <label className="admin-field"><span className="field-label-row">Fee currency<FieldLock field="registration_currency" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span><input value={event.registration_currency || ''} onChange={(inputEvent) => updateField('registration_currency', inputEvent.target.value)} /></label>
             <label className="admin-field"><span className="field-label-row">Registration status<FieldLock field="registration_status" lockedFields={event.manually_edited_fields} onUnlock={unlockField} disabled={Boolean(busy)} /></span>
               <select value={registrationStatusSelectValue(event.registration_status)} onChange={(inputEvent) => updateField('registration_status', inputEvent.target.value)}>
                 {registrationStatusOptions(event.registration_status).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}

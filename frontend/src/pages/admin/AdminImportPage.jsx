@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ExternalLink, ImagePlus, Li
 import { Link, useNavigate } from 'react-router-dom'
 import { TimeField } from '../../components/TimeField.jsx'
 import { CommunitySelect } from '../../components/admin/CommunitySelect.jsx'
+import { VenueSelect } from '../../components/admin/VenueSelect.jsx'
 import { adminApi } from '../../services/adminApi.js'
 import { isoToZonedInput, zonedDateTimeToIso } from '../../utils/weekends.js'
 import { format12HourTime, INDIA_TIME_ZONE } from '../../utils/times.js'
@@ -18,10 +19,10 @@ const TYPE_SIGNAL_KEYS = new Set(['name', 'description', 'agenda_items', 'attend
 const emptyEvent = {
   name: '', slug: '', description: '', event_type: '', tags: [],
   start_at: null, end_at: null, start_date: '', start_time: '', end_date: '', end_time: '', timezone: '',
-  attendance_mode: '', venue_name: '', address: '', city: '', online_details: '',
+  attendance_mode: '', venue_id: null, venue_name: '', address: '', city: '', online_details: '',
   community_id: null, organizer_name: '', organizer_website: '', organizer_logo_url: '',
   sponsors: [], speakers: [], agenda_items: [],
-  registration_url: '', registration_fee_type: '', registration_amount: '', registration_currency: '', registration_deadline: '', registration_status: 'not_announced',
+  registration_url: '', registration_fee_type: '', registration_amount: '', registration_currency: 'INR', registration_deadline: '', registration_status: 'not_announced',
   banner_url: '', source_url: '', source_platform: '', source_title: '',
   extraction_status: 'manual', extraction_metadata: {}, field_provenance: {}, missing_fields: [], verification_status: 'needs_review',
   extracted_at: null, last_verified_at: null,
@@ -58,6 +59,9 @@ export function AdminImportPage({ manual = false }) {
   const [communitiesLoading, setCommunitiesLoading] = useState(true)
   const [communityHint, setCommunityHint] = useState('')
   const [communityMatchedName, setCommunityMatchedName] = useState('')
+  const [venues, setVenues] = useState([])
+  const [venuesLoading, setVenuesLoading] = useState(true)
+  const [venueSuggestions, setVenueSuggestions] = useState([])
   const submissionLock = useRef(false)
 
   useEffect(() => {
@@ -69,6 +73,14 @@ export function AdminImportPage({ manual = false }) {
       .catch(() => {})
       .finally(() => {
         if (!controller.signal.aborted) setCommunitiesLoading(false)
+      })
+    adminApi.getVenues({ sort: 'name', order: 'asc' }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setVenues(Array.isArray(res) ? res : res?.data || [])
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setVenuesLoading(false)
       })
     return () => controller.abort()
   }, [])
@@ -156,6 +168,8 @@ export function AdminImportPage({ manual = false }) {
         setCommunityMatchedName('')
         setCommunityHint('Community not detected, you can pick one or add a new one')
       }
+      const venueMatched = extraction.venue_match || null
+      setVenueSuggestions(venueMatched?.venue ? [] : (venueMatched?.suggestions || []))
       // Event type and registration status carry how they were decided (and the type's confidence).
       const decided = Object.fromEntries(['event_type', 'registration_status']
         .filter((key) => extraction.field_provenance?.[key])
@@ -163,6 +177,9 @@ export function AdminImportPage({ manual = false }) {
       setEvent({
         ...emptyEvent,
         ...fields,
+        venue_id: venueMatched?.venue?.id || null,
+        venue_name: venueMatched?.venue?.name || fields.venue_name || '',
+        address: venueMatched?.venue?.address || fields.address || '',
         community_id: matched?.community_id || null,
         organizer_name: fields.organizer_name || matched?.community_name || '',
         timezone: fields.timezone || INDIA_TIME_ZONE,
@@ -326,9 +343,40 @@ export function AdminImportPage({ manual = false }) {
 
           <section className="form-section"><SectionHead letter="C" title="Venue & attendance" /><div className="form-grid">
             <Field label="Attendance mode"><select value={event.attendance_mode || ''} onChange={(e) => update('attendance_mode', e.target.value)}><option value="">Not specified</option><option value="offline">In person</option><option value="online">Online</option><option value="mixed">Hybrid</option></select></Field>
-            <Field label="Venue"><input value={event.venue_name || ''} onChange={(e) => update('venue_name', e.target.value)} /></Field>
-            <Field label="Address"><input value={event.address || ''} onChange={(e) => update('address', e.target.value)} /></Field>
             <Field label="City"><input value={event.city || ''} onChange={(e) => update('city', e.target.value)} /></Field>
+            <div className="field-full">
+              <VenueSelect
+                venues={venues}
+                loading={venuesLoading}
+                value={event.venue_id || null}
+                venueName={event.venue_name || ''}
+                address={event.address || ''}
+                suggestions={venueSuggestions}
+                onSelectVenue={(venue) => {
+                  setVenueSuggestions([])
+                  if (venue) {
+                    setEvent((current) => ({
+                      ...current,
+                      venue_id: venue.id,
+                      venue_name: venue.name,
+                      address: venue.address || current.address || '',
+                      city: venue.city || current.city || 'Hyderabad',
+                    }))
+                  } else {
+                    setEvent((current) => ({
+                      ...current,
+                      venue_id: null,
+                      venue_name: '',
+                    }))
+                  }
+                }}
+                onCustomChange={(field, val) => update(field, val)}
+                onVenueCreated={(created) => {
+                  setVenues((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
+                  setVenueSuggestions([])
+                }}
+              />
+            </div>
             <Field label="Online details" className="field-full"><textarea rows="2" value={event.online_details || ''} onChange={(e) => update('online_details', e.target.value)} /></Field>
           </div></section>
 
@@ -374,9 +422,8 @@ export function AdminImportPage({ manual = false }) {
 
           <section className="form-section"><SectionHead letter="H" title="Registration" /><div className="form-grid">
             <Field label="Registration URL" className="field-full"><input type="url" value={event.registration_url || ''} onChange={(e) => update('registration_url', e.target.value)} /></Field>
-            <Field label="Fee type"><select value={event.registration_fee_type || ''} onChange={(e) => update('registration_fee_type', e.target.value)}><option value="">Unknown</option><option value="free">Free</option><option value="paid">Paid</option><option value="donation">Donation</option></select></Field>
+            <Field label="Fee type"><select value={event.registration_fee_type || 'unknown'} onChange={(e) => update('registration_fee_type', e.target.value)}><option value="unknown">Unknown</option><option value="free">Free</option><option value="paid">Paid</option><option value="donation">Donation</option></select></Field>
             <Field label="Amount"><input type="number" min="0" step="0.01" value={event.registration_amount || ''} onChange={(e) => update('registration_amount', e.target.value)} /></Field>
-            <Field label="Currency"><input value={event.registration_currency || ''} onChange={(e) => update('registration_currency', e.target.value)} placeholder="USD" /></Field>
             <Field label="Deadline"><input type="datetime-local" value={isoToZonedInput(event.registration_deadline, INDIA_TIME_ZONE)} onChange={(e) => update('registration_deadline', e.target.value)} /></Field>
             <Field label="Registration status"><select value={registrationStatusSelectValue(event.registration_status)} onChange={(e) => update('registration_status', e.target.value)}>{registrationStatusOptions(event.registration_status).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select><FieldOrigin field="registration_status" provenance={event.field_provenance?.registration_status} /></Field>
           </div></section>

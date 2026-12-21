@@ -200,16 +200,13 @@ export function OrbitDiscovery() {
 
         const depth = (z + 1) / 2
         const scale = isMobile ? 0.8 + depth * 0.3 : 0.88 + 0.22 * z
-        const opacity = isMobile ? 0.4 + depth * 0.6 : 0.45 + depth * 0.55
+        const opacity = isMobile ? 0.55 + depth * 0.45 : 0.55 + depth * 0.45
         const px = x * radius * sx
         const py = y * radius * sy
 
         el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`
         el.style.opacity = opacity.toFixed(3)
         el.style.zIndex = String(Math.round(depth * 100))
-        if (isMobile && el.lastElementChild) {
-          el.lastElementChild.style.opacity = z < 0 ? '0' : '1'
-        }
       }
 
       if (inView && tabVisible) {

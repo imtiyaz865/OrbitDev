@@ -9,7 +9,7 @@ export const EVENT_BANNERS_BUCKET = 'event-banners'
 export const MAX_IMAGE_FETCH_BYTES = 10 * 1024 * 1024
 export const MAX_MANUAL_UPLOAD_BYTES = 5 * 1024 * 1024
 const WEBP_QUALITY = 78
-const ALLOWED_SHARP_FORMATS = new Set(['jpeg', 'png', 'webp', 'avif', 'gif'])
+const ALLOWED_SHARP_FORMATS = new Set(['jpeg', 'png', 'webp', 'avif', 'heif', 'gif'])
 
 export const EVENT_IMAGE_COLUMNS = [
   'image_url_400',

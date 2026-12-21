@@ -12,6 +12,7 @@
     "jobs:refresh:cached": "node src/jobs/refreshEvents.js --dry-run --cached",
     "seed:communities": "node src/scripts/seedCommunities.js",
     "seed:collaborations": "node src/scripts/seedCollaborations.js",
+    "backfill:venues": "node src/scripts/backfillVenues.js",
     "migrate:event-communities": "node src/scripts/migrateEventCommunities.js",
     "migrate:event-banners": "node src/scripts/migrateEventBanners.js",
     "migrate:event-images": "node src/scripts/migrateEventImages.js",

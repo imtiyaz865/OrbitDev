@@ -48,7 +48,7 @@ const responseFieldSchemas = {
     description: { type: 'STRING', nullable: true },
   }, required: ['title'] } },
   registration_status: { type: 'STRING', enum: AI_REGISTRATION_STATUSES, nullable: true },
-  registration_fee_type: { type: 'STRING', enum: ['free', 'paid', 'donation'], nullable: true },
+  registration_fee_type: { type: 'STRING', enum: ['free', 'paid', 'donation', 'unknown'], nullable: true },
   registration_amount: { type: 'NUMBER', nullable: true },
   registration_currency: { type: 'STRING', nullable: true },
   registration_deadline: { type: 'STRING', nullable: true },
@@ -98,7 +98,7 @@ const researchedFieldsSchema = z.object({
   sponsors: z.array(sponsorSchema).max(100),
   agenda_items: z.array(agendaSchema).max(150),
   registration_status: z.string().max(240).nullable(),
-  registration_fee_type: z.enum(['free', 'paid', 'donation']).nullable(),
+  registration_fee_type: z.enum(['free', 'paid', 'donation', 'unknown']).nullable(),
   registration_amount: z.number().nonnegative().nullable(),
   registration_currency: z.string().max(12).nullable(),
   registration_deadline: z.string().nullable(),
@@ -169,6 +169,8 @@ const systemInstruction = [
   'Return only the requested JSON object. Do not invent speakers, sponsors, prices, venues, or agenda items.',
   `event_type: classify the event as exactly one of ${PREDICTABLE_EVENT_TYPES.join(', ')} using its title, description, agenda and format; return null when none clearly fits.`,
   `registration_status: one of ${AI_REGISTRATION_STATUSES.join(', ')}, only when the page visibly says so (for example a "Register" or "RSVP" button for open, "Join waitlist" for waitlist, "Sold out" or "Event full" for sold_out, "Registration closed" for closed). Return null when the page does not show it; never infer it from the date or from the event being free.`,
+  'registration_url: the direct URL to register, RSVP, apply, or buy tickets for this event (use the candidate links or page content; never return generic navigation links like /discover or /login). Return null when no registration URL is present.',
+  'registration_fee_type: classify as "free" only when explicitly stated as free/complimentary/₹0/$0, "paid" when tickets or entry require payment, "donation" for pay-what-you-want, or "unknown" when pricing information is absent or insufficient. Never classify as "free" merely because price is not mentioned.',
   'tags: 3 to 8 short technology or topic tags (for example React, Kubernetes, Generative AI) that are explicitly mentioned in the event title, description or agenda. Never add topics that are not mentioned.',
   'analysis.formatted_description: rewrite only the layout of the event description for readability, using short paragraphs and "- " bullet lists. Keep the original wording; do not add, remove, summarise or change any fact, name, number, date, time, price, venue or URL. Return null when there is no description.',
   'analysis.review_flags: list essential information that is missing (name, date, start time, venue or online details, registration link) and contradictions visible in the supplied data, using kind "date_time" for date or time problems such as a weekday that does not match the date, an end before the start, or different times in the text and metadata. Keep each message short and factual. Return an empty array when there is nothing to flag.',
@@ -247,6 +249,30 @@ export function geminiConfiguration(env = process.env) {
   }
 }
 
+function extractCandidateLinks(html, baseUrl) {
+  if (!baseUrl) return []
+  const $ = load(html)
+  const seen = new Set()
+  const links = []
+  $('a[href]').each((_index, element) => {
+    const $el = $(element)
+    if ($el.closest('nav, footer').length > 0) return
+    const href = $el.attr('href')
+    if (!href) return
+    try {
+      const resolved = new URL(href, baseUrl).href
+      if (!isSafeHttpUrl(resolved) || seen.has(resolved)) return
+      const label = $el.text().replace(/\s+/g, ' ').trim().slice(0, 80)
+      if (!label && !/register|rsvp|ticket|apply|book|form|luma|eventbrite|townscript|konfhub|meetup/i.test(resolved)) return
+      seen.add(resolved)
+      links.push({ label, url: resolved })
+    } catch {
+      // Ignore malformed links
+    }
+  })
+  return links.slice(0, 25)
+}
+
 export async function researchEventDetails(
   { html, sourceUrl, finalUrl, existingFields },
   { env = process.env, createClient = (options) => new GoogleGenAI(options) } = {},
@@ -259,9 +285,11 @@ export async function researchEventDetails(
     httpOptions: { timeout: requestTimeoutMs },
   })
   const sourceText = pageText(html)
+  const candidateLinks = extractCandidateLinks(html, finalUrl || sourceUrl)
   const contents = JSON.stringify({
     canonical_source_url: finalUrl,
     existing_metadata: existingFields,
+    candidate_links: candidateLinks,
     public_page_text: sourceText,
   })
 
@@ -305,7 +333,8 @@ export async function researchEventDetails(
   parsed.data.fields.tags = mentionedTags(parsed.data.fields.tags, eventText)
 
   const citedUrls = citationUrls(response)
-  const allowedEvidenceUrls = new Set([sourceUrl, finalUrl, ...citedUrls])
+  const candidateUrlSet = new Set(candidateLinks.map((link) => link.url))
+  const allowedEvidenceUrls = new Set([sourceUrl, finalUrl, ...citedUrls, ...candidateUrlSet])
   const fields = {}
   const fieldProvenance = {}
   const sourceUrls = new Set()

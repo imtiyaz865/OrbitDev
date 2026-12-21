@@ -58,6 +58,7 @@ export const eventSchema = z.object({
   end_time: timeValue,
   timezone: z.string().max(120).nullable().optional(),
   attendance_mode: textValue,
+  venue_id: z.preprocess((value) => value === '' ? null : value, z.string().uuid().nullable()).optional(),
   venue_name: textValue,
   address: textValue,
   city: textValue,
@@ -75,7 +76,7 @@ export const eventSchema = z.object({
     (value) => value === '' || value == null ? null : Number(value),
     z.number().finite().nonnegative().nullable(),
   ).optional(),
-  registration_currency: textValue,
+  registration_currency: z.preprocess(() => 'INR', z.literal('INR')).default('INR'),
   registration_deadline: nullableDateTime,
   // Recognised values (including legacy schema.org ones such as "InStock") are stored
   // as open | closed | waitlist | sold_out | not_announced; other legacy text is kept.
