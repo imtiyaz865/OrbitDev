@@ -31,6 +31,7 @@ export function buildCspDirectives(env = {}) {
     DEFAULT_API_ORIGIN,
     ...(configuredOrigin && configuredOrigin !== DEFAULT_API_ORIGIN ? [configuredOrigin] : []),
     ...SUPABASE_CONNECT_SOURCES,
+    'https://api.web3forms.com',
   ]
 
   return [

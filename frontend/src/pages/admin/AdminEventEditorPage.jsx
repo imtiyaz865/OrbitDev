@@ -338,8 +338,21 @@ export function AdminEventEditorPage() {
     setBannerFailed(false)
     adminApi.getEvent(id).then((record) => {
       const normalized = normalizeEventTimezone(record)
-      setEvent(normalized)
       setSavedEvent(normalized)
+      let restored = normalized
+      try {
+        const draftRaw = sessionStorage.getItem(`orbit:admin-event-draft:${id}`)
+        if (draftRaw) {
+          const parsedDraft = JSON.parse(draftRaw)
+          if (parsedDraft && typeof parsedDraft === 'object') {
+            restored = parsedDraft
+            toast.info('Restored your unsaved edits.')
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+      setEvent(restored)
     }).catch((err) => setError(err.message))
     adminApi.getEventChanges(id)
       .then((res) => setChanges(res.changes || []))
@@ -350,6 +363,17 @@ export function AdminEventEditorPage() {
   const currentSnapshot = useMemo(() => editableSnapshot(event), [event])
   const dirty = Boolean(event && savedEvent) && currentSnapshot !== savedSnapshot
   useUnsavedChangesGuard(dirty)
+
+  useEffect(() => {
+    if (isNew || !id || !event || !savedEvent) return
+    const key = `orbit:admin-event-draft:${id}`
+    try {
+      if (dirty) sessionStorage.setItem(key, JSON.stringify(event))
+      else sessionStorage.removeItem(key)
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dirty, event, savedEvent, id, isNew])
 
   if (isNew) return <AdminImportPage manual />
   if (error && !event) return <div className="admin-page"><div className="admin-alert">{error}</div><Link to="/admin/events" className="admin-inline-link">Back to events</Link></div>
@@ -415,6 +439,11 @@ export function AdminEventEditorPage() {
         : null,
     })
     const normalized = normalizeEventTimezone(updated)
+    try {
+      sessionStorage.removeItem(`orbit:admin-event-draft:${id}`)
+    } catch {
+      // Ignore storage errors
+    }
     setEvent(normalized)
     setSavedEvent(normalized)
     return normalized

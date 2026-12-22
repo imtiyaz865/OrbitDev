@@ -3,6 +3,8 @@ import { Router } from 'express'
 import { getSupabase } from '../services/supabase.js'
 import { isRefreshJobRunning, runAutoRefreshJob } from '../services/eventRefreshService.js'
 import { invalidatePublicCache } from '../services/publicCache.js'
+import { rebuildPublicSnapshot } from '../services/publicSnapshot.js'
+import { logStructured } from '../services/logger.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { sendError } from '../utils/httpError.js'
 
@@ -61,6 +63,9 @@ cronRouter.post('/refresh-events', asyncHandler(async (request, response) => {
       if (!dryRun && summary?.updatedCount > 0) {
         invalidatePublicCache()
       }
+      if (!dryRun) {
+        rebuildPublicSnapshot({ supabase }).catch(() => {})
+      }
       return response.json({ data: summary })
     } catch (error) {
       if (error?.code === 'refresh_in_progress' || error?.status === 409) {
@@ -78,6 +83,7 @@ cronRouter.post('/refresh-events', asyncHandler(async (request, response) => {
     return sendError(response, error)
   }
 
+  const jobStartedMs = Date.now()
   // Trigger in background immediately so external schedulers / Render never time out on multi-minute runs.
   const jobPromise = runAutoRefreshJob({
     supabase,
@@ -88,7 +94,14 @@ cronRouter.post('/refresh-events', asyncHandler(async (request, response) => {
       if (!dryRun && summary?.updatedCount > 0) {
         invalidatePublicCache()
       }
-      console.info('[cron][refresh-events] complete', JSON.stringify({
+      if (!dryRun) {
+        rebuildPublicSnapshot({ supabase }).catch(() => {})
+      }
+      logStructured('info', {
+        event: 'cron_refresh_complete',
+        route: '/api/cron/refresh-events',
+        status: 200,
+        ms: Date.now() - jobStartedMs,
         dryRun,
         checked: summary.dueCount,
         updated: summary.updatedCount,
@@ -96,10 +109,16 @@ cronRouter.post('/refresh-events', asyncHandler(async (request, response) => {
         failed: summary.failedCount,
         needsReview: summary.needsReviewCount,
         firecrawlCallsUsed: summary.firecrawlCallsUsed,
-      }))
+      })
     })
     .catch((error) => {
-      console.error('[cron][refresh-events] failed:', error?.message || String(error), error?.stack || '')
+      logStructured('error', {
+        event: 'cron_refresh_failed',
+        route: '/api/cron/refresh-events',
+        status: 500,
+        ms: Date.now() - jobStartedMs,
+        message: error?.message || String(error),
+      })
     })
 
   // Keep reference attached for test environments without delaying HTTP response.

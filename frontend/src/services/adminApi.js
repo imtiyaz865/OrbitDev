@@ -2,9 +2,18 @@ import { getSupabaseClient } from './supabase.js'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
+function notifySessionExpired() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('orbit:admin-session-expired'))
+  }
+}
+
 async function request(path, options = {}) {
   const { data: { session } } = await getSupabaseClient().auth.getSession()
-  if (!session?.access_token) throw new Error('Your session has ended. Sign in again.')
+  if (!session?.access_token) {
+    notifySessionExpired()
+    throw new Error('Your session has ended. Sign in again.')
+  }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
@@ -16,6 +25,7 @@ async function request(path, options = {}) {
   })
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
+    if (response.status === 401) notifySessionExpired()
     const error = new Error(payload.error?.message || `Request failed (${response.status})`)
     error.status = response.status
     error.code = payload.error?.code || null
@@ -28,11 +38,15 @@ async function request(path, options = {}) {
 
 async function download(path) {
   const { data: { session } } = await getSupabaseClient().auth.getSession()
-  if (!session?.access_token) throw new Error('Your session has ended. Sign in again.')
+  if (!session?.access_token) {
+    notifySessionExpired()
+    throw new Error('Your session has ended. Sign in again.')
+  }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     headers: { Authorization: `Bearer ${session.access_token}`, Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json' },
   })
   if (!response.ok) {
+    if (response.status === 401) notifySessionExpired()
     const payload = await response.json().catch(() => ({}))
     throw new Error(payload.error?.message || `Download failed (${response.status})`)
   }
@@ -43,6 +57,7 @@ async function download(path) {
 
 export const adminApi = {
   getDashboard: () => request('/admin/dashboard'),
+  getUsage: () => request('/admin/usage'),
   getEvents: (query = {}, { signal } = {}) => {
     const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value !== '' && value != null))
     return request(`/admin/events?${params}`, { signal })
@@ -52,6 +67,7 @@ export const adminApi = {
     return request(`/admin/events/deleted?${params}`, { signal })
   },
   getIntegrationSettings: () => request('/admin/settings/integrations'),
+  rebuildSnapshot: () => request('/admin/snapshot/rebuild', { method: 'POST' }),
   getEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}`),
   getEventChanges: (id) => request(`/admin/events/${encodeURIComponent(id)}/changes`),
   refreshEvent: (id) => request(`/admin/events/${encodeURIComponent(id)}/refresh`, { method: 'POST' }),
@@ -66,7 +82,10 @@ export const adminApi = {
   }),
   uploadEventBanner: async (id, file) => {
     const { data: { session } } = await getSupabaseClient().auth.getSession()
-    if (!session?.access_token) throw new Error('Your session has ended. Sign in again.')
+    if (!session?.access_token) {
+      notifySessionExpired()
+      throw new Error('Your session has ended. Sign in again.')
+    }
     const response = await fetch(`${API_BASE_URL}/admin/events/${encodeURIComponent(id)}/banner/upload`, {
       method: 'POST',
       headers: {
@@ -78,6 +97,7 @@ export const adminApi = {
     })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) {
+      if (response.status === 401) notifySessionExpired()
       throw new Error(payload.error?.message || `Upload failed (${response.status})`)
     }
     return payload.data ?? payload

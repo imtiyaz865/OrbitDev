@@ -144,7 +144,13 @@ export function OrbitDiscovery() {
   const stageHeight = isMobile
     ? Math.round(2 * radius * sy + bubbleSize * 1.2)
     : Math.round(2 * radius + bubbleSize * 1.4 + 48)
-  const count = isMobile ? COUNT_MOBILE : COUNT_DESKTOP
+  const isLowPower = typeof navigator !== 'undefined' && (
+    Boolean(navigator.connection?.saveData)
+    || (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 2)
+    || (typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 2)
+  )
+  const rawCount = isMobile ? COUNT_MOBILE : COUNT_DESKTOP
+  const count = isLowPower ? Math.max(8, Math.round(rawCount * 0.6)) : rawCount
 
   const points = useMemo(() => fibonacciSpherePoints(count), [count])
   const bubbles = useMemo(() => buildCategoryBubbles(count, points), [count, points])
@@ -209,7 +215,7 @@ export function OrbitDiscovery() {
         el.style.zIndex = String(Math.round(depth * 100))
       }
 
-      if (inView && tabVisible) {
+      if (inView && tabVisible && (!reducedMotion || dragging || Math.abs(angularVel) > 0.0002)) {
         rafId = requestAnimationFrame(renderFrame)
       } else {
         rafId = 0
@@ -219,7 +225,11 @@ export function OrbitDiscovery() {
     const startLoop = () => {
       if (!rafId && inView && tabVisible) {
         lastTime = performance.now()
-        rafId = requestAnimationFrame(renderFrame)
+        if (reducedMotion && !dragging && Math.abs(angularVel) <= 0.0002) {
+          renderFrame(lastTime)
+        } else {
+          rafId = requestAnimationFrame(renderFrame)
+        }
       }
     }
 

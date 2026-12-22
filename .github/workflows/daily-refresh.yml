@@ -29,7 +29,7 @@ jobs:
           API_BASE_URL: https://orbitdev-qzdo.onrender.com
         run: |
           for attempt in 1 2 3 4 5 6; do
-            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 "${API_BASE_URL}/api/health" || echo "000")
+            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 "${API_BASE_URL}/api/health?deep=1" || echo "000")
             echo "Health check attempt ${attempt}: HTTP ${code}"
             if [ "${code}" = "200" ]; then
               break

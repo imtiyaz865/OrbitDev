@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { getSupabase } from '../services/supabase.js'
+import { withGlobalJobLock } from '../services/jobLock.js'
 import { ingestEventBanner, isHostedBannerUrl } from '../services/eventImageService.js'
 
 const PAGE_SIZE = 500
@@ -99,7 +100,7 @@ async function main() {
   }, null, 2))
 }
 
-main().catch((error) => {
+withGlobalJobLock('migrate_event_banners', main).catch((error) => {
   console.error('Banner migration failed:', error.message)
   process.exit(1)
 })

@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { getSupabase } from '../services/supabase.js'
+import { withGlobalJobLock } from '../services/jobLock.js'
 import { isGenericVenue, matchVenue, normalizeVenue } from '../services/venueMatching.js'
 import { deduplicateAliases } from '../services/venueService.js'
 
@@ -127,7 +128,7 @@ async function main() {
   }, null, 2))
 }
 
-main().catch((err) => {
+withGlobalJobLock('backfill_venues', main).catch((err) => {
   console.error(err)
   process.exit(1)
 })

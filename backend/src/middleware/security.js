@@ -1,5 +1,6 @@
 import { rateLimit } from 'express-rate-limit'
 import { slowDown } from 'express-slow-down'
+import { logStructured } from '../services/logger.js'
 
 const RATE_LIMIT_WINDOW_MS = 60_000
 const LOGIN_WINDOW_MS = 15 * 60_000
@@ -54,15 +55,14 @@ export function recordRateLimitHit({ limiter, ip, method, path }) {
   const count = (existing?.count || 0) + 1
   if (!existing) trimMapSize(rateLimitHits)
   rateLimitHits.set(key, { count, lastSeenAt: new Date().toISOString() })
-  console.warn('[security][rate-limit]', JSON.stringify({
+  logStructured('warn', {
     event: 'rate_limit_blocked',
     limiter,
-    ip,
     method,
-    path,
+    route: path,
+    status: 429,
     count,
-    timestamp: new Date().toISOString(),
-  }))
+  })
   return count
 }
 
@@ -167,6 +167,22 @@ export function createSecurityLimiters() {
       delayStepMs: 100,
       maxDelayMs: 1_000,
     }),
+    adminUpload: createTierRateLimit({
+      name: 'admin_upload',
+      windowMs: RATE_LIMIT_WINDOW_MS,
+      limit: 10,
+      delayAfter: 4,
+      delayStepMs: 100,
+      maxDelayMs: 1_000,
+    }),
+    adminEmail: createTierRateLimit({
+      name: 'admin_email',
+      windowMs: RATE_LIMIT_WINDOW_MS,
+      limit: 5,
+      delayAfter: 2,
+      delayStepMs: 250,
+      maxDelayMs: 1_000,
+    }),
     cron: createTierRateLimit({
       name: 'cron',
       windowMs: RATE_LIMIT_WINDOW_MS,
@@ -228,14 +244,13 @@ export function recordFailedLogin(email, ip = 'unknown', now = Date.now()) {
   loginLockouts.set(key, { failures, firstFailureAt, lockedUntil })
 
   if (locked) {
-    console.warn('[security][auth-lockout]', JSON.stringify({
+    logStructured('warn', {
       event: 'account_locked',
-      ip,
-      account: key.replace(/(^.).*(@.*$)/, '$1***$2'),
+      route: '/api/auth/login',
+      status: 429,
       failures,
       lockout_minutes: LOGIN_LOCKOUT_MS / 60_000,
-      timestamp: new Date(now).toISOString(),
-    }))
+    })
   }
 
   return {

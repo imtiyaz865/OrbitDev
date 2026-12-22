@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, RotateCcw, Search, Ticket, Trash2, X } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { toast } from 'react-toastify'
 import { format, parseISO } from 'date-fns'
 import { adminApi } from '../../services/adminApi.js'
 import { formatEventTimeInIndia } from '../../utils/times.js'
@@ -30,7 +31,7 @@ function recoveryDays(deletedAt) {
 
 const PAGE_SIZE = 20
 const DELETED_PAGE_SIZE = 100
-const SEARCH_DEBOUNCE_MS = 275
+const SEARCH_DEBOUNCE_MS = 250
 const defaultDirection = { updated: 'desc', date: 'asc', name: 'asc' }
 const directionLabels = {
   updated: { desc: 'Newest first', asc: 'Oldest first' },
@@ -43,26 +44,41 @@ function isAbort(err, signal) {
 }
 
 export function AdminEventsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [events, setEvents] = useState([])
   const [deletedEvents, setDeletedEvents] = useState([])
   const [total, setTotal] = useState(0)
   const [deletedTotal, setDeletedTotal] = useState(0)
   const [deletedCount, setDeletedCount] = useState(0)
-  const [page, setPage] = useState(1)
-  const [status, setStatus] = useState('')
-  const [needsReview, setNeedsReview] = useState(false)
-  const [sort, setSort] = useState('updated')
-  const [direction, setDirection] = useState(defaultDirection.updated)
-  const [date, setDate] = useState('')
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [showDeleted, setShowDeleted] = useState(false)
+  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1))
+  const [status, setStatus] = useState(() => (['published', 'draft'].includes(searchParams.get('status')) ? searchParams.get('status') : ''))
+  const [needsReview, setNeedsReview] = useState(() => searchParams.get('needs_review') === 'true')
+  const [sort, setSort] = useState(() => (['updated', 'date', 'name'].includes(searchParams.get('sort')) ? searchParams.get('sort') : 'updated'))
+  const [direction, setDirection] = useState(() => (['asc', 'desc'].includes(searchParams.get('direction')) ? searchParams.get('direction') : defaultDirection.updated))
+  const [date, setDate] = useState(() => searchParams.get('date') || '')
+  const initialSearch = searchParams.get('search') || ''
+  const [searchInput, setSearchInput] = useState(initialSearch)
+  const [search, setSearch] = useState(initialSearch)
+  const [showDeleted, setShowDeleted] = useState(() => searchParams.get('deleted') === 'true')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [confirmation, setConfirmation] = useState(null)
   const [busy, setBusy] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const dialogRef = useRef(null)
+
+  useEffect(() => {
+    const next = new URLSearchParams()
+    if (status) next.set('status', status)
+    if (needsReview) next.set('needs_review', 'true')
+    if (sort !== 'updated') next.set('sort', sort)
+    if (direction !== defaultDirection[sort]) next.set('direction', direction)
+    if (date) next.set('date', date)
+    if (search) next.set('search', search)
+    if (showDeleted) next.set('deleted', 'true')
+    if (page > 1) next.set('page', String(page))
+    setSearchParams(next, { replace: true })
+  }, [status, needsReview, sort, direction, date, search, showDeleted, page, setSearchParams])
 
   // Debounce typing; the query (and page reset) only change once typing pauses.
   useEffect(() => {
@@ -139,12 +155,18 @@ export function AdminEventsPage() {
     setBusy(true)
     setError('')
     try {
-      if (confirmation.permanent) await adminApi.permanentlyDeleteEvent(confirmation.event.id)
-      else await adminApi.deleteEvent(confirmation.event.id)
+      if (confirmation.permanent) {
+        await adminApi.permanentlyDeleteEvent(confirmation.event.id)
+        toast.success(`Deleted "${confirmation.event.name}" permanently.`)
+      } else {
+        await adminApi.deleteEvent(confirmation.event.id)
+        toast.success(`Moved "${confirmation.event.name}" to Recently Deleted.`)
+      }
       setConfirmation(null)
       setRefreshKey((key) => key + 1)
     } catch (err) {
       setError(err.message)
+      toast.error(err.message || 'Could not delete event.')
     } finally {
       setBusy(false)
     }
@@ -155,9 +177,11 @@ export function AdminEventsPage() {
     setError('')
     try {
       await adminApi.restoreEvent(event.id)
+      toast.success(`Restored "${event.name}".`)
       setRefreshKey((key) => key + 1)
     } catch (err) {
       setError(err.message)
+      toast.error(err.message || 'Could not restore event.')
     } finally {
       setBusy(false)
     }
@@ -203,7 +227,12 @@ export function AdminEventsPage() {
         </>}
         <span className="admin-result-count">{visibleTotal} {visibleTotal === 1 ? 'event' : 'events'}</span>
       </div>
-      {error && <div className="admin-alert" role="alert">{error}</div>}
+      {error && (
+        <div className="admin-alert" role="alert">
+          <span>{error}</span>
+          <button type="button" className="admin-inline-retry" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button>
+        </div>
+      )}
       {showDeleted && <p className="trash-retention-note">Deleted events are recoverable for 30 days. Restoring keeps the existing publication status.{deletedTotal > DELETED_PAGE_SIZE && ` Showing the ${DELETED_PAGE_SIZE} most recently deleted; search to find others.`}</p>}
       <div className="event-library-list">
         <div className={`event-library-head${showDeleted ? ' is-deleted' : ''}`} aria-hidden="true">
@@ -242,7 +271,11 @@ export function AdminEventsPage() {
             </div>
           </article>
         ))}
-        {loading && <div className="admin-list-message">Loading events…</div>}
+        {loading && (
+          <div className="admin-skeleton-list" role="status" aria-label="Loading events">
+            {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+          </div>
+        )}
         {!loading && !error && visibleEvents.length === 0 && <div className="admin-list-message">{showDeleted ? 'Recently Deleted is empty.' : search || status || date || needsReview ? 'No events match these filters.' : 'No events yet.'}</div>}
       </div>
       {!showDeleted && total > 0 && (

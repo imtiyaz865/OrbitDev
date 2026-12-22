@@ -35,6 +35,15 @@ export function AdminLayout() {
   useEffect(() => setMobileOpen(false), [location.pathname])
 
   useEffect(() => {
+    const onExpired = () => {
+      const next = `${location.pathname}${location.search}`
+      navigate(`/admin/login?next=${encodeURIComponent(next)}`, { replace: true })
+    }
+    window.addEventListener('orbit:admin-session-expired', onExpired)
+    return () => window.removeEventListener('orbit:admin-session-expired', onExpired)
+  }, [location.pathname, location.search, navigate])
+
+  useEffect(() => {
     if (!mobileOpen) return
     const closeOnEscape = (event) => {
       if (event.key !== 'Escape') return
@@ -65,11 +74,21 @@ export function AdminLayout() {
   }, { dependencies: [location.pathname, Boolean(session)], revertOnUpdate: true, scope: appRef })
 
   if (session === undefined) return <div className="admin-loading">Opening workspace…</div>
-  if (!session) return <NavigateToLogin navigate={navigate} />
+  if (!session) return <NavigateToLogin navigate={navigate} next={`${location.pathname}${location.search}`} />
 
   async function signOut() {
-    await getSupabaseClient().auth.signOut()
-    navigate('/admin/login', { replace: true })
+    try {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+      if (session?.access_token) {
+        await fetch(`${apiBase}/auth/logout`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        }).catch(() => {})
+      }
+    } finally {
+      await getSupabaseClient().auth.signOut()
+      navigate('/admin/login', { replace: true })
+    }
   }
 
   return (
@@ -111,7 +130,12 @@ export function AdminLayout() {
   )
 }
 
-function NavigateToLogin({ navigate }) {
-  useEffect(() => navigate('/admin/login', { replace: true }), [navigate])
+function NavigateToLogin({ navigate, next }) {
+  useEffect(() => {
+    const target = next && next !== '/admin/login'
+      ? `/admin/login?next=${encodeURIComponent(next)}`
+      : '/admin/login'
+    navigate(target, { replace: true })
+  }, [navigate, next])
   return <div className="admin-loading">Redirecting to sign in…</div>
 }

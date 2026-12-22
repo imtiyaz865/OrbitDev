@@ -347,15 +347,16 @@ export function EventDetailPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    setEvent(null)
+    const prefill = api.getEventFromSnapshot(slug)
+    setEvent(prefill)
     setError('')
-    setLoading(true)
+    setLoading(!prefill)
     api.getEvent(slug, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setEvent(result)
       })
       .catch((requestError) => {
-        if (!controller.signal.aborted && requestError.name !== 'AbortError') {
+        if (!controller.signal.aborted && requestError.name !== 'AbortError' && !prefill) {
           setError(requestError.message || 'This event could not be loaded.')
         }
       })

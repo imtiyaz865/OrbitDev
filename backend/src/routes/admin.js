@@ -1,4 +1,5 @@
 import express, { Router } from 'express'
+import sharp from 'sharp'
 import { z } from 'zod'
 import { TZ } from '../config/timezone.js'
 import { requireOwner } from '../middleware/requireOwner.js'
@@ -39,6 +40,7 @@ import {
   isHostedEventImagesUrl,
 } from '../services/eventImageService.js'
 import { invalidatePublicCache } from '../services/publicCache.js'
+import { rebuildPublicSnapshot, scheduleSnapshotRebuild } from '../services/publicSnapshot.js'
 import {
   communitySchema,
   communityUpdateSchema,
@@ -52,6 +54,8 @@ import { asyncHandler } from '../utils/asyncHandler.js'
 import { collaborationEndDateMigrationMessage } from '../utils/collaborationMigration.js'
 import { sendError } from '../utils/httpError.js'
 import {
+  ADMIN_EVENT_DETAIL_COLUMNS,
+  BASE_ADMIN_EVENT_DETAIL_COLUMNS,
   BASE_LIST_COLUMNS,
   LIST_COLUMNS,
   RECOVERY_PERIOD_MS,
@@ -76,6 +80,9 @@ adminRouter.use((request, response, next) => {
     response.on('finish', () => {
       if (response.statusCode >= 200 && response.statusCode < 400) {
         invalidatePublicCache()
+        if (request.path !== '/snapshot/rebuild') {
+          scheduleSnapshotRebuild()
+        }
       }
     })
   }
@@ -464,9 +471,27 @@ adminRouter.get('/events/deleted', async (request, response) => {
   }
 })
 
+async function fetchAdminEventById(supabase, id) {
+  let result = await supabase
+    .from('events')
+    .select(ADMIN_EVENT_DETAIL_COLUMNS)
+    .eq('id', id)
+    .is('deleted_at', null)
+    .maybeSingle()
+  if (result.error && isMissingImageColumnError(result.error)) {
+    result = await supabase
+      .from('events')
+      .select(BASE_ADMIN_EVENT_DETAIL_COLUMNS)
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle()
+  }
+  return result
+}
+
 adminRouter.get('/events/:id', async (request, response) => {
   try {
-    const { data, error } = await getSupabase().from('events').select('*').eq('id', request.params.id).is('deleted_at', null).maybeSingle()
+    const { data, error } = await fetchAdminEventById(getSupabase(), request.params.id)
     if (error) throw error
     if (!data) return response.status(404).json({ error: { message: 'Event not found.' } })
     return response.json({ data })
@@ -542,8 +567,7 @@ adminRouter.patch('/events/:id', async (request, response) => {
       return response.status(400).json({ error: { message: 'Provide at least one event field to update.' } })
     }
     const supabase = getSupabase()
-    const { data: current, error: readError } = await supabase.from('events').select('*')
-      .eq('id', request.params.id).is('deleted_at', null).maybeSingle()
+    const { data: current, error: readError } = await fetchAdminEventById(supabase, request.params.id)
     if (readError) throw readError
     if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
     const resolvedUpdates = await resolveEventVenuePayload(supabase, updates, current)
@@ -620,12 +644,7 @@ adminRouter.get('/events/:id/changes', async (request, response) => {
 adminRouter.post('/events/:id/refresh', async (request, response) => {
   try {
     const supabase = getSupabase()
-    const { data: current, error: readError } = await supabase
-      .from('events')
-      .select('*')
-      .eq('id', request.params.id)
-      .is('deleted_at', null)
-      .maybeSingle()
+    const { data: current, error: readError } = await fetchAdminEventById(supabase, request.params.id)
     if (readError) throw readError
     if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
     if (!current.source_url?.trim()) {
@@ -649,12 +668,7 @@ adminRouter.post('/events/:id/banner/refetch', async (request, response) => {
     }
 
     const supabase = getSupabase()
-    const { data: current, error: readError } = await supabase
-      .from('events')
-      .select('*')
-      .eq('id', request.params.id)
-      .is('deleted_at', null)
-      .maybeSingle()
+    const { data: current, error: readError } = await fetchAdminEventById(supabase, request.params.id)
     if (readError) throw readError
     if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
 
@@ -688,12 +702,7 @@ adminRouter.post(
   async (request, response) => {
     try {
       const supabase = getSupabase()
-      const { data: current, error: readError } = await supabase
-        .from('events')
-        .select('*')
-        .eq('id', request.params.id)
-        .is('deleted_at', null)
-        .maybeSingle()
+      const { data: current, error: readError } = await fetchAdminEventById(supabase, request.params.id)
       if (readError) throw readError
       if (!current) return response.status(404).json({ error: { message: 'Event not found.' } })
 
@@ -716,8 +725,7 @@ adminRouter.post(
 
 async function setEventStatus(request, response, status) {
   try {
-    const { data: event, error: readError } = await getSupabase()
-      .from('events').select('*').eq('id', request.params.id).is('deleted_at', null).maybeSingle()
+    const { data: event, error: readError } = await fetchAdminEventById(getSupabase(), request.params.id)
     if (readError) throw readError
     if (!event) return response.status(404).json({ error: { message: 'Event not found.' } })
     const validation = prepareEventUpdate(event, { status })
@@ -812,6 +820,54 @@ adminRouter.get('/export/events.xlsx', async (_request, response) => {
     response.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
     response.setHeader('Cache-Control', 'private, no-store')
     return response.send(workbook)
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.get('/usage', async (_request, response) => {
+  try {
+    const supabase = getSupabase()
+    const dailyBudget = Math.max(1, Number(process.env.FIRECRAWL_DAILY_BUDGET) || 300)
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+    const [eventsRes, commsRes, venuesRes, collabsRes, fcRes] = await Promise.all([
+      supabase.from('events').select('id', { count: 'exact', head: true }).is('deleted_at', null),
+      supabase.from('communities').select('id', { count: 'exact', head: true }),
+      supabase.from('venues').select('id', { count: 'exact', head: true }),
+      supabase.from('collaborations').select('id', { count: 'exact', head: true }),
+      supabase.from('firecrawl_usage_daily').select('calls_count,success_count,failure_count').eq('usage_date', today).maybeSingle(),
+    ])
+    const mem = process.memoryUsage()
+    return response.json({
+      data: {
+        rows: {
+          events: eventsRes.count ?? 0,
+          communities: commsRes.count ?? 0,
+          venues: venuesRes.count ?? 0,
+          collaborations: collabsRes.count ?? 0,
+        },
+        firecrawl: {
+          date: today,
+          calls_today: fcRes.data?.calls_count ?? 0,
+          success_today: fcRes.data?.success_count ?? 0,
+          failure_today: fcRes.data?.failure_count ?? 0,
+          daily_budget: dailyBudget,
+        },
+        runtime: {
+          memory_mb: Math.round(mem.rss / (1024 * 1024)),
+          uptime_s: Math.round(process.uptime()),
+        },
+      },
+    })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.post('/snapshot/rebuild', async (_request, response) => {
+  try {
+    const meta = await rebuildPublicSnapshot()
+    return response.json({ data: meta })
   } catch (error) {
     return sendError(response, error)
   }
@@ -1457,14 +1513,19 @@ adminRouter.post('/collaborations/image', express.json({ limit: '1.5mb' }), asyn
       return response.status(400).json({ error: { message: 'Only WebP images are supported.' } })
     }
 
-    const buffer = Buffer.from(match[1], 'base64')
-    if (buffer.length === 0 || buffer.length > 1048576) {
+    const rawBuffer = Buffer.from(match[1], 'base64')
+    if (rawBuffer.length === 0 || rawBuffer.length > 1048576) {
       return response.status(400).json({ error: { message: 'Image must be under 1 MB.' } })
     }
-    const isWebp = buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    const isWebp = rawBuffer.subarray(0, 4).toString('ascii') === 'RIFF' && rawBuffer.subarray(8, 12).toString('ascii') === 'WEBP'
     if (!isWebp) {
       return response.status(400).json({ error: { message: 'Invalid WebP image content.' } })
     }
+
+    const buffer = await sharp(rawBuffer, { limitInputPixels: 20_000_000 })
+      .rotate()
+      .webp({ quality: 85 })
+      .toBuffer()
 
     const safeHint = slugifyCommunityName(parsed.data.name_hint || 'collab').slice(0, 40) || 'collab'
     const filePath = `${safeHint}-${Date.now()}.webp`

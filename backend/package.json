@@ -16,6 +16,7 @@
     "migrate:event-communities": "node src/scripts/migrateEventCommunities.js",
     "migrate:event-banners": "node src/scripts/migrateEventBanners.js",
     "migrate:event-images": "node src/scripts/migrateEventImages.js",
+    "build:snapshot": "node src/scripts/buildSnapshot.js",
     "loadtest": "node src/scripts/loadTest.js",
     "test": "node --test"
   },

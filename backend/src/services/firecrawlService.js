@@ -1,3 +1,4 @@
+import { executeWithBreaker } from './circuitBreaker.js'
 import { TZ } from '../config/timezone.js'
 import { parseEventDate, platformFromUrl, publicUrl, validLocalDateTime } from './extractEvent.js'
 import { predictEventType } from './eventType.js'
@@ -607,7 +608,16 @@ export async function scrapeEventWithFirecrawl(
     throw lastError
   }
 
-  const promise = executeScrape()
+  const promise = executeWithBreaker('firecrawl', executeScrape, {
+    isFailure: (err) => {
+      if (!err) return false
+      const status = Number(err.status ?? err.statusCode)
+      if (Number.isFinite(status) && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        return false
+      }
+      return true
+    },
+  })
   if (!forceRefresh) {
     inFlightScrapes.set(cacheKey, promise)
   }

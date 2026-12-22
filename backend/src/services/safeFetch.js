@@ -5,6 +5,7 @@ import net from 'node:net'
 import { Transform } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import ipaddr from 'ipaddr.js'
+import { executeWithBreaker } from './circuitBreaker.js'
 import { HttpError } from '../utils/httpError.js'
 
 const MAX_BYTES = 2 * 1024 * 1024
@@ -242,9 +243,12 @@ async function fetchWithSsrfProtection(
         continue
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        const status = response.statusCode
         response.destroy()
         clearTimeout(timeout)
-        throw new HttpError(422, `The source returned HTTP ${response.statusCode}.`)
+        const httpErr = new HttpError(status >= 500 ? 502 : 422, `The source returned HTTP ${status}.`)
+        httpErr.isUpstreamFailure = status >= 500
+        throw httpErr
       }
       if (!response.readable) {
         clearTimeout(timeout)
@@ -260,8 +264,14 @@ async function fetchWithSsrfProtection(
     } catch (error) {
       activeRequest?.destroy()
       if (error instanceof HttpError) throw error
-      if (error.code === 'ETIMEDOUT') throw new HttpError(408, 'The source took too long to respond.')
-      throw new HttpError(422, 'The source could not be retrieved.')
+      if (error.code === 'ETIMEDOUT') {
+        const timeoutErr = new HttpError(408, 'The source took too long to respond.')
+        timeoutErr.isUpstreamFailure = true
+        throw timeoutErr
+      }
+      const fetchErr = new HttpError(422, 'The source could not be retrieved.')
+      fetchErr.isUpstreamFailure = true
+      throw fetchErr
     }
   }
   throw new HttpError(422, 'The source could not be retrieved.')
@@ -294,11 +304,15 @@ export async function safeFetchPage(input) {
 }
 
 export async function safeFetchImage(input) {
-  const { payload, finalUrl } = await fetchWithSsrfProtection(input, {
-    accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.8',
-    readResponse: readImageBuffer,
-    timeoutMs: IMAGE_TIMEOUT_MS,
-    maxRedirects: IMAGE_MAX_REDIRECTS,
-  })
+  const { payload, finalUrl } = await executeWithBreaker(
+    'image_fetch',
+    () => fetchWithSsrfProtection(input, {
+      accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.8',
+      readResponse: readImageBuffer,
+      timeoutMs: IMAGE_TIMEOUT_MS,
+      maxRedirects: IMAGE_MAX_REDIRECTS,
+    }),
+    { isFailure: (err) => Boolean(err?.isUpstreamFailure) },
+  )
   return { ...payload, finalUrl }
 }

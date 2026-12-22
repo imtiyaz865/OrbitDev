@@ -6,6 +6,7 @@ export function requestContextMiddleware(request, _response, next) {
   const context = {
     method: request.method,
     path: request.originalUrl || request.url,
+    startedAt: Date.now(),
   }
   return requestContextStorage.run(context, next)
 }

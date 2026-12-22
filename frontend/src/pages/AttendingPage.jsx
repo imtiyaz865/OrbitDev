@@ -1,5 +1,5 @@
-import { ArrowLeft, ExternalLink } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { ExternalLink } from 'lucide-react'
+import { BackNavButton } from '../components/BackNavButton.jsx'
 import { OrbitRings } from '../components/OrbitRings.jsx'
 import { communityLinks, validExternalUrl } from '../data/communityLinks.js'
 import { useSeo } from '../seo/useSeo.js'
@@ -21,10 +21,7 @@ export function AttendingPage() {
         <OrbitRings />
       </div>
       <div className="o-wrap orb-coming-soon-inner orb-hosting-inner">
-        <Link to="/" className="orb-hosting-back-link">
-          <ArrowLeft size={15} />
-          <span>Back to Home</span>
-        </Link>
+        <BackNavButton fallback="/" />
         <p className="orb-eyebrow is-accent">FOR ATTENDEES</p>
         <h1 id="attending-title" className="orb-editorial-h2">
           Coming <em>Soon.</em>
@@ -45,7 +42,7 @@ export function AttendingPage() {
                 className="orb-btn orb-btn-primary"
               >
                 <span>Join Our Channel</span>
-                <ExternalLink size={15} />
+                <ExternalLink size={14} />
               </a>
             )}
             {linkedinUrl && (
@@ -56,7 +53,7 @@ export function AttendingPage() {
                 className="orb-btn orb-btn-secondary"
               >
                 <span>Follow on LinkedIn</span>
-                <ExternalLink size={15} />
+                <ExternalLink size={14} />
               </a>
             )}
           </div>

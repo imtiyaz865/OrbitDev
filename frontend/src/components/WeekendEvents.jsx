@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { localDateString } from '../utils/weekends.js'
 import { eventDateInIndia, eventTimeInIndia, formatIndiaDate } from '../utils/times.js'
 import { EventCard } from './EventCard.jsx'
 import { resolveEventBannerSources } from './EventBanner.jsx'
 
-const DAY_PAGE_SIZE = 16
+const DAY_PAGE_SIZE = 12
 const PRIORITY_LOAD_COUNT = 4
 const STAGGER_ANIM_COUNT = 8
 const CARD_PRELOAD_SIZES = '(min-width:1280px) 25vw, (min-width:1024px) 33vw, (min-width:640px) 50vw, 100vw'
@@ -64,6 +64,29 @@ export function WeekendEvents({ events, weekend, viewMode = 'grid', filterKey = 
       if (flat.length >= PRIORITY_LOAD_COUNT) break
     }
     return flat.slice(0, PRIORITY_LOAD_COUNT)
+  }, [dayGroups])
+
+  const sentinelRefs = useRef({})
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const date = entry.target.getAttribute('data-day-sentinel')
+          if (!date) continue
+          setDayLimits((prev) => ({
+            ...prev,
+            [date]: (prev[date] ?? DAY_PAGE_SIZE) + DAY_PAGE_SIZE,
+          }))
+        }
+      },
+      { rootMargin: '200px 0px' },
+    )
+    for (const el of Object.values(sentinelRefs.current)) {
+      if (el) observer.observe(el)
+    }
+    return () => observer.disconnect()
   }, [dayGroups])
 
   // Preload the first row's posters using <link rel="preload" as="image">.
@@ -126,7 +149,11 @@ export function WeekendEvents({ events, weekend, viewMode = 'grid', filterKey = 
                 })}
               </div>
               {day.hasMore && (
-                <div className="o-days-loadmore">
+                <div
+                  ref={(el) => { sentinelRefs.current[day.date] = el }}
+                  data-day-sentinel={day.date}
+                  className="o-days-loadmore"
+                >
                   <button
                     type="button"
                     className="o-button o-button-subtle"

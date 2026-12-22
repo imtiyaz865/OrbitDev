@@ -16,6 +16,12 @@ import {
   whenQueryHasSearch,
 } from './middleware/security.js'
 import { requestContextMiddleware } from './utils/requestContext.js'
+import { getCircuitBreakerSnapshot } from './services/circuitBreaker.js'
+import { logStructured } from './services/logger.js'
+import { clearCachesIfMemoryHigh, getPublicCacheStats } from './services/publicCache.js'
+import { getSupabase } from './services/supabase.js'
+
+const MAX_IN_FLIGHT_REQUESTS = 50
 
 function applyCorsHeadersIfAllowed(request, response, allowedOrigins) {
   const origin = request.headers?.origin
@@ -76,15 +82,66 @@ export function createApp() {
   })
   app.use(requestTimeoutMiddleware())
 
-  const defaultJsonParser = express.json({ limit: '100kb' })
-  app.use((request, response, next) => {
-    if (request.path === '/api/admin/communities/logo') return next()
-    return defaultJsonParser(request, response, next)
+  app.get('/api/health', async (request, response) => {
+    response.setHeader('Cache-Control', 'no-store')
+    if (request.query.deep === '1' || request.query.verbose === '1') {
+      const mem = process.memoryUsage()
+      const details = {
+        status: 'ok',
+        uptime_s: Math.round(process.uptime()),
+        memory_mb: Math.round(mem.rss / (1024 * 1024)),
+        cache: getPublicCacheStats(),
+        circuits: getCircuitBreakerSnapshot(),
+      }
+      if (request.query.deep === '1') {
+        try {
+          const { error } = await getSupabase()
+            .from('events')
+            .select('id')
+            .limit(1)
+            .abortSignal(AbortSignal.timeout(3000))
+          if (error) throw error
+          return response.json({ data: { ...details, db: 'ok' } })
+        } catch {
+          return response.status(503).json({
+            data: { ...details, db: 'unavailable' },
+            error: { message: 'Database health check failed.' },
+          })
+        }
+      }
+      return response.json({ data: details })
+    }
+    return response.json({ data: { status: 'ok' } })
   })
 
-  app.get('/api/health', ...limiters.publicRead, (_request, response) => {
-    response.setHeader('Cache-Control', 'no-store')
-    return response.json({ data: { status: 'ok' } })
+  let inFlightRequests = 0
+  app.use((_request, response, next) => {
+    if (inFlightRequests >= MAX_IN_FLIGHT_REQUESTS) {
+      response.setHeader('Retry-After', '5')
+      return response.status(503).json({ error: { message: 'Server is busy. Please retry shortly.' } })
+    }
+    inFlightRequests += 1
+    let done = false
+    const release = () => {
+      if (done) return
+      done = true
+      inFlightRequests = Math.max(0, inFlightRequests - 1)
+    }
+    response.once('finish', release)
+    response.once('close', release)
+    clearCachesIfMemoryHigh()
+    return next()
+  })
+
+  const defaultJsonParser = express.json({ limit: '100kb' })
+  app.use((request, response, next) => {
+    if (
+      request.path === '/api/admin/communities/logo'
+      || request.path === '/api/admin/collaborations/image'
+    ) {
+      return next()
+    }
+    return defaultJsonParser(request, response, next)
   })
 
   app.use('/api/auth/login', ...limiters.adminLogin)
@@ -97,10 +154,11 @@ export function createApp() {
 
   app.use('/api/admin/import', ...limiters.adminImport)
   app.use('/api/admin/events/:id/refresh', ...limiters.searchHeavy)
-  app.use('/api/admin/events/:id/banner', ...limiters.searchHeavy)
+  app.use('/api/admin/events/:id/banner', ...limiters.adminUpload)
   app.use('/api/admin/export', ...limiters.searchHeavy)
-  app.use('/api/admin/reports', ...limiters.searchHeavy)
-  app.use('/api/admin/communities/logo', ...limiters.searchHeavy)
+  app.use('/api/admin/reports', ...limiters.adminEmail)
+  app.use('/api/admin/communities/logo', ...limiters.adminUpload)
+  app.use('/api/admin/collaborations/image', ...limiters.adminUpload)
   app.use('/api/admin', ...limiters.adminApi, ...whenQueryHasSearch(limiters.searchHeavy), adminRouter)
 
   app.use('/api/cron', ...limiters.cron, cronRouter)
@@ -120,11 +178,12 @@ export function createApp() {
     if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
       return response.status(error.status).json({ error: { message: error.message } })
     }
-    console.error('[api][unhandled-error]', {
+    logStructured('error', {
+      event: 'unhandled_error',
       method: request.method,
-      path: request.originalUrl || request.url,
+      route: request.originalUrl || request.url,
+      status: 500,
       message: error?.message || String(error),
-      stack: error?.stack || null,
     })
     return response.status(500).json({ error: { message: 'An unexpected server error occurred.' } })
   })

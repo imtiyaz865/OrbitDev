@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ExternalLink, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ExternalLink, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { toast } from 'react-toastify'
 import { CommunityAvatar } from '../../components/CommunityAvatar.jsx'
 import { CommunityFormFields } from '../../components/admin/CommunityFormFields.jsx'
@@ -7,7 +8,8 @@ import { QuickAddCommunityModal } from '../../components/admin/QuickAddCommunity
 import { adminApi } from '../../services/adminApi.js'
 import { validateHttpUrl } from '../../utils/communityLogo.js'
 
-const SEARCH_DEBOUNCE_MS = 220
+const SEARCH_DEBOUNCE_MS = 250
+const PAGE_SIZE = 50
 
 function isAbort(err, signal) {
   return signal?.aborted || err?.name === 'AbortError'
@@ -18,11 +20,15 @@ function isIncomplete(community) {
 }
 
 export function AdminCommunitiesPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [communities, setCommunities] = useState([])
+  const [total, setTotal] = useState(0)
   const [counts, setCounts] = useState({ total: 0, incomplete: 0, complete: 0 })
-  const [filter, setFilter] = useState('all')
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState(() => (['all', 'incomplete', 'complete', 'no_type'].includes(searchParams.get('filter')) ? searchParams.get('filter') : 'all'))
+  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1))
+  const initialSearch = searchParams.get('search') || ''
+  const [searchInput, setSearchInput] = useState(initialSearch)
+  const [search, setSearch] = useState(initialSearch)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -40,18 +46,31 @@ export function AdminCommunitiesPage() {
   useEffect(() => {
     const next = searchInput.trim()
     if (next === search) return undefined
-    const timer = window.setTimeout(() => setSearch(next), SEARCH_DEBOUNCE_MS)
+    const timer = window.setTimeout(() => {
+      setSearch(next)
+      setPage(1)
+    }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
   }, [searchInput, search])
+
+  useEffect(() => {
+    const next = new URLSearchParams()
+    if (filter !== 'all') next.set('filter', filter)
+    if (search) next.set('search', search)
+    if (page > 1) next.set('page', String(page))
+    setSearchParams(next, { replace: true })
+  }, [filter, search, page, setSearchParams])
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     setLoading(true)
-    adminApi.getCommunities({ search, filter, page_size: 500 }, { signal })
+    const serverFilter = filter === 'no_type' ? 'all' : filter
+    adminApi.getCommunities({ search, filter: serverFilter, page, page_size: PAGE_SIZE }, { signal })
       .then((result) => {
         if (signal.aborted) return
         setCommunities(result.communities || [])
+        setTotal(result.total ?? (result.communities || []).length)
         setCounts(result.counts || { total: 0, incomplete: 0, complete: 0 })
         setError('')
       })
@@ -62,7 +81,7 @@ export function AdminCommunitiesPage() {
         if (!signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [search, filter, refreshKey])
+  }, [search, filter, page, refreshKey])
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -204,7 +223,7 @@ export function AdminCommunitiesPage() {
               type="button"
               className={filter === tab.value ? 'is-selected' : ''}
               aria-pressed={filter === tab.value}
-              onClick={() => setFilter(tab.value)}
+              onClick={() => { setFilter(tab.value); setPage(1) }}
             >
               {tab.label}
             </button>
@@ -216,7 +235,12 @@ export function AdminCommunitiesPage() {
         </span>
       </div>
 
-      {error && <div className="admin-alert" role="alert">{error}</div>}
+      {error && (
+        <div className="admin-alert" role="alert">
+          <span>{error}</span>
+          <button type="button" className="admin-inline-retry" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button>
+        </div>
+      )}
 
       <div className="community-library-list">
         <div className="community-library-head" aria-hidden="true">
@@ -327,8 +351,12 @@ export function AdminCommunitiesPage() {
           )
         })}
 
-        {loading && <div className="admin-list-message">Loading communities…</div>}
-        {!loading && !error && communities.length === 0 && (
+        {loading && (
+          <div className="admin-skeleton-list" role="status" aria-label="Loading communities">
+            {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+          </div>
+        )}
+        {!loading && !error && displayedItems.length === 0 && (
           <div className="admin-empty">
             <Users size={20} />
             <strong>{search || filter !== 'all' ? 'No communities match this filter' : 'No communities yet'}</strong>
@@ -336,6 +364,16 @@ export function AdminCommunitiesPage() {
           </div>
         )}
       </div>
+
+      {total > PAGE_SIZE && (
+        <nav className="admin-pagination" aria-label="Community pages">
+          <span>Showing {communities.length ? (page - 1) * PAGE_SIZE + 1 : 0}–{Math.min(page * PAGE_SIZE, total)} of {total}</span>
+          <div>
+            <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}><ArrowLeft size={14} /> Previous</button>
+            <button type="button" onClick={() => setPage((p) => p + 1)} disabled={page * PAGE_SIZE >= total}>Next <ArrowRight size={14} /></button>
+          </div>
+        </nav>
+      )}
 
       <QuickAddCommunityModal
         open={addModalOpen}

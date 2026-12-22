@@ -21,43 +21,7 @@ function reportMissingTeamPhoto(member) {
 function TeamPortrait({ member }) {
   const [failed, setFailed] = useState(!member.photo)
 
-  const whatRef = useRef(null)
   const pillarRefs = useRef([])
-  useMobileStickyStack(whatRef, pillarRefs)
-
-  useGSAP(() => {
-    return runWithMotion(({ motion }) => {
-      if (!motion || !whatRef.current) return undefined
-      const items = [...whatRef.current.querySelectorAll('.orb-pillar-row')]
-      const bodies = items.map((el) => el.querySelector('.orb-pillar-desc')).filter(Boolean)
-      if (bodies.length <= 1) return undefined
-
-      gsap.set(bodies.slice(1), { height: 0, opacity: 0, overflow: 'hidden' })
-      gsap.set(bodies[0], { height: 'auto', opacity: 1, overflow: 'hidden' })
-
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: whatRef.current,
-          start: 'top 14%',
-          end: () => `+=${items.length * 260}`,
-          pin: true,
-          scrub: 1,
-          anticipatePin: 1,
-          invalidateOnRefresh: true,
-        },
-      })
-
-      for (let i = 0; i < bodies.length - 1; i += 1) {
-        tl.to(bodies[i], { height: 0, opacity: 0, duration: 0.5, ease: 'power2.inOut' })
-          .to(bodies[i + 1], { height: 'auto', opacity: 1, duration: 0.5, ease: 'power2.inOut' }, '<0.15')
-      }
-
-      return () => {
-        tl.scrollTrigger?.kill()
-        tl.kill()
-      }
-    })
-  }, { scope: whatRef })
 
   return (
     <div className="orb-team-media">
@@ -140,7 +104,7 @@ export default function AboutSection() {
   useGSAP(
     () => {
       return runWithMotion(({ motion }) => {
-        if (!motion) return
+        if (!motion) return undefined
 
         gsap.from('.orb-pillars-head > *', {
           y: 18,
@@ -151,16 +115,45 @@ export default function AboutSection() {
           scrollTrigger: { trigger: '.orb-pillars-head', start: 'top 86%', once: true },
         })
 
-        gsap.utils.toArray('.orb-pillar-row').forEach((row, index) => {
-          gsap.from(row, {
-            y: 26,
-            opacity: 0,
-            duration: 0.62,
-            delay: index * 0.06,
-            clearProps: 'transform,opacity',
-            scrollTrigger: { trigger: row, start: 'top 88%', once: true },
+        const mm = gsap.matchMedia()
+        mm.add('(min-width: 960px)', () => {
+          gsap.utils.toArray('.orb-pillar-row').forEach((row, index) => {
+            gsap.from(row, {
+              y: 26,
+              opacity: 0,
+              duration: 0.62,
+              delay: index * 0.06,
+              clearProps: 'transform,opacity',
+              scrollTrigger: { trigger: row, start: 'top 88%', once: true },
+            })
           })
         })
+
+        mm.add('(max-width: 959px)', () => {
+          const rows = pillarRefs.current.filter(Boolean)
+          if (rows.length < 2) return undefined
+
+          rows.forEach((row, index) => {
+            const nextRow = rows[index + 1]
+            if (!nextRow) return
+            const targetScale = Math.max(0.95, 1 - (rows.length - 1 - index) * 0.015)
+
+            gsap.to(row, {
+              scale: targetScale,
+              ease: 'none',
+              scrollTrigger: {
+                trigger: nextRow,
+                start: 'top 62%',
+                end: 'top 20%',
+                scrub: true,
+                invalidateOnRefresh: true,
+              },
+            })
+          })
+          return undefined
+        })
+
+        return () => mm.revert()
       })
     },
     { scope: pillarsRef },
@@ -190,43 +183,7 @@ export default function AboutSection() {
     return () => observer.disconnect()
   }, [])
 
-  const whatRef = useRef(null)
   const pillarRefs = useRef([])
-  useMobileStickyStack(whatRef, pillarRefs)
-
-  useGSAP(() => {
-    return runWithMotion(({ motion }) => {
-      if (!motion || !whatRef.current) return undefined
-      const items = [...whatRef.current.querySelectorAll('.orb-pillar-row')]
-      const bodies = items.map((el) => el.querySelector('.orb-pillar-desc')).filter(Boolean)
-      if (bodies.length <= 1) return undefined
-
-      gsap.set(bodies.slice(1), { height: 0, opacity: 0, overflow: 'hidden' })
-      gsap.set(bodies[0], { height: 'auto', opacity: 1, overflow: 'hidden' })
-
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: whatRef.current,
-          start: 'top 14%',
-          end: () => `+=${items.length * 260}`,
-          pin: true,
-          scrub: 1,
-          anticipatePin: 1,
-          invalidateOnRefresh: true,
-        },
-      })
-
-      for (let i = 0; i < bodies.length - 1; i += 1) {
-        tl.to(bodies[i], { height: 0, opacity: 0, duration: 0.5, ease: 'power2.inOut' })
-          .to(bodies[i + 1], { height: 'auto', opacity: 1, duration: 0.5, ease: 'power2.inOut' }, '<0.15')
-      }
-
-      return () => {
-        tl.scrollTrigger?.kill()
-        tl.kill()
-      }
-    })
-  }, { scope: whatRef })
 
   return (
     <>
@@ -352,43 +309,7 @@ export function TeamSection() {
     { scope: teamRef },
   )
 
-  const whatRef = useRef(null)
   const pillarRefs = useRef([])
-  useMobileStickyStack(whatRef, pillarRefs)
-
-  useGSAP(() => {
-    return runWithMotion(({ motion }) => {
-      if (!motion || !whatRef.current) return undefined
-      const items = [...whatRef.current.querySelectorAll('.orb-pillar-row')]
-      const bodies = items.map((el) => el.querySelector('.orb-pillar-desc')).filter(Boolean)
-      if (bodies.length <= 1) return undefined
-
-      gsap.set(bodies.slice(1), { height: 0, opacity: 0, overflow: 'hidden' })
-      gsap.set(bodies[0], { height: 'auto', opacity: 1, overflow: 'hidden' })
-
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: whatRef.current,
-          start: 'top 14%',
-          end: () => `+=${items.length * 260}`,
-          pin: true,
-          scrub: 1,
-          anticipatePin: 1,
-          invalidateOnRefresh: true,
-        },
-      })
-
-      for (let i = 0; i < bodies.length - 1; i += 1) {
-        tl.to(bodies[i], { height: 0, opacity: 0, duration: 0.5, ease: 'power2.inOut' })
-          .to(bodies[i + 1], { height: 'auto', opacity: 1, duration: 0.5, ease: 'power2.inOut' }, '<0.15')
-      }
-
-      return () => {
-        tl.scrollTrigger?.kill()
-        tl.kill()
-      }
-    })
-  }, { scope: whatRef })
 
   return (
     <section

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getSupabaseClient } from "../../services/supabase.js";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
@@ -12,6 +12,9 @@ export function AdminLoginPage() {
   useSeo({ title: 'Admin sign in · The Orbit', robots: 'noindex, nofollow' })
   const pageRef = useRef(null);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawNext = searchParams.get("next") || "";
+  const safeNext = rawNext.startsWith("/admin") && !rawNext.startsWith("/admin/login") ? rawNext : "/admin";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -24,12 +27,12 @@ export function AdminLoginPage() {
     try {
       const supabase = getSupabaseClient();
       supabase.auth.getSession().then(({ data }) => {
-        if (data.session) navigate("/admin", { replace: true });
+        if (data.session) navigate(safeNext, { replace: true });
       });
     } catch {
       setConfigured(false);
     }
-  }, [navigate]);
+  }, [navigate, safeNext]);
 
   async function submit(event) {
     event.preventDefault();
@@ -57,7 +60,7 @@ export function AdminLoginPage() {
         refresh_token: session.refresh_token,
       });
       if (sessionError) throw sessionError;
-      navigate("/admin", { replace: true });
+      navigate(safeNext, { replace: true });
     } catch (err) {
       setError(err.message || "Unable to sign in.");
     } finally {

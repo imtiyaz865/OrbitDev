@@ -21,15 +21,38 @@ import { adminApi } from '../../services/adminApi.js'
 
 export function AdminVenuesPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [tab, setTab] = useState('all')
+  const [tab, setTab] = useState(() => (searchParams.get('tab') === 'unmatched' ? 'unmatched' : 'all'))
   const [venues, setVenues] = useState([])
   const [unmatched, setUnmatched] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [search, setSearch] = useState('')
-  const [sortOption, setSortOption] = useState('name_asc')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
+  const initialSearch = searchParams.get('search') || ''
+  const [searchInput, setSearchInput] = useState(initialSearch)
+  const [search, setSearch] = useState(initialSearch)
+  const [sortOption, setSortOption] = useState(() => searchParams.get('sort') || 'name_asc')
+  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1))
+  const [pageSize, setPageSize] = useState(() => ([5, 10, 20].includes(Number(searchParams.get('size'))) ? Number(searchParams.get('size')) : 10))
+
+  useEffect(() => {
+    const next = searchInput.trim()
+    if (next === search) return undefined
+    const timer = window.setTimeout(() => {
+      setSearch(next)
+      setPage(1)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, search])
+
+  useEffect(() => {
+    const next = new URLSearchParams()
+    if (tab !== 'all') next.set('tab', tab)
+    if (search) next.set('search', search)
+    if (sortOption !== 'name_asc') next.set('sort', sortOption)
+    if (page > 1) next.set('page', String(page))
+    if (pageSize !== 10) next.set('size', String(pageSize))
+    if (searchParams.get('edit')) next.set('edit', searchParams.get('edit'))
+    setSearchParams(next, { replace: true })
+  }, [tab, search, sortOption, page, pageSize, setSearchParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [detailsVenue, setDetailsVenue] = useState(null)
   const [eventsByVenue, setEventsByVenue] = useState({})
@@ -257,8 +280,8 @@ export function AdminVenuesPage() {
               <input
                 type="search"
                 placeholder="Search venues, addresses, or aliases…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
               />
             </label>
             <select
@@ -278,10 +301,17 @@ export function AdminVenuesPage() {
         )}
       </div>
 
-      {error && <p className="admin-alert" role="alert">{error}</p>}
+      {error && (
+        <div className="admin-alert" role="alert">
+          <span>{error}</span>
+          <button type="button" className="admin-inline-retry" onClick={() => loadData()}>Try again</button>
+        </div>
+      )}
 
       {loading ? (
-        <p className="admin-muted">Loading venues…</p>
+        <div className="admin-skeleton-list" role="status" aria-label="Loading venues">
+          {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+        </div>
       ) : tab === 'all' ? (
         venues.length === 0 ? (
           <p className="admin-muted">No venues found.</p>

@@ -28,6 +28,28 @@ export const LIST_COLUMNS = [
   ...REFRESH_LIST_COLUMNS,
 ].join(',')
 
+export const BASE_ADMIN_EVENT_DETAIL_COLUMNS = [
+  'id', 'slug', 'name', 'description', 'event_type', 'tags',
+  'start_at', 'end_at', 'start_date', 'start_time', 'end_date', 'end_time', 'timezone',
+  'attendance_mode', 'venue_name', 'address', 'city', 'online_details',
+  'organizer_name', 'organizer_website', 'organizer_logo_url', 'community_id',
+  'sponsors', 'speakers', 'agenda_items',
+  'registration_url', 'registration_fee_type', 'registration_amount',
+  'registration_currency', 'registration_deadline', 'registration_status',
+  'banner_url', 'original_banner_url', 'source_url', 'source_platform', 'source_title',
+  'extraction_status', 'extraction_metadata', 'field_provenance', 'missing_fields',
+  'verification_status', 'extracted_at', 'last_verified_at',
+  'status', 'created_by', 'created_at', 'updated_at', 'deleted_at',
+].join(',')
+
+export const ADMIN_EVENT_DETAIL_COLUMNS = [
+  BASE_ADMIN_EVENT_DETAIL_COLUMNS,
+  ...REFRESH_LIST_COLUMNS,
+  'manually_edited_fields', 'refresh_fail_count', 'venue_id',
+  'image_url_400', 'image_url_800', 'image_url_1200',
+  'image_blur', 'image_color', 'image_width', 'image_height',
+].join(',')
+
 export const RECOVERY_PERIOD_MS = 30 * 24 * 60 * 60 * 1000
 
 export const EVENT_STATUSES = ['draft', 'published', 'archived']

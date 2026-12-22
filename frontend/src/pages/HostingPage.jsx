@@ -1,5 +1,4 @@
-import { ArrowLeft } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { BackNavButton } from '../components/BackNavButton.jsx'
 import { OrbitRings } from '../components/OrbitRings.jsx'
 import { useSeo } from '../seo/useSeo.js'
 
@@ -15,10 +14,7 @@ export function HostingPage() {
         <OrbitRings />
       </div>
       <div className="o-wrap orb-coming-soon-inner orb-hosting-inner">
-        <Link to="/" className="orb-hosting-back-link">
-          <ArrowLeft size={15} />
-          <span>Back to Home</span>
-        </Link>
+        <BackNavButton fallback="/" />
         <p className="orb-eyebrow is-accent">FOR ORGANIZERS</p>
         <h1 id="hosting-title" className="orb-editorial-h2">
           Coming <em>Soon.</em>

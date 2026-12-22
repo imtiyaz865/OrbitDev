@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import { Code2, Terminal, Users, Zap } from 'lucide-react'
+import { gsap, runWithMotion, useGSAP } from '../utils/gsap.js'
 
 const ROLES = [
   {
@@ -347,37 +348,37 @@ function PanelIllustration({ id }) {
 }
 
 export function WhoItsForPanels() {
-  const [activeId, setActiveId] = useState('developers')
-  const panelRefs = useRef({})
+  const sectionRef = useRef(null)
+  const panelRefs = useRef([])
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') return undefined
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reducedMotion) return undefined
+  useGSAP(() => {
+    return runWithMotion(({ motion }) => {
+      if (!motion) return
+      const cards = panelRefs.current.filter(Boolean)
+      if (cards.length < 2) return
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        let best = null
-        for (const entry of entries) {
-          if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
-            best = entry
-          }
-        }
-        if (best?.target?.dataset?.roleId) {
-          setActiveId(best.target.dataset.roleId)
-        }
-      },
-      { threshold: [0.35, 0.65], rootMargin: '-12% 0px -28% 0px' },
-    )
+      cards.forEach((card, index) => {
+        const nextCard = cards[index + 1]
+        if (!nextCard) return
+        const targetScale = Math.max(0.95, 1 - (cards.length - 1 - index) * 0.014)
 
-    for (const el of Object.values(panelRefs.current)) {
-      if (el) observer.observe(el)
-    }
-    return () => observer.disconnect()
-  }, [])
+        gsap.to(card, {
+          scale: targetScale,
+          ease: 'none',
+          scrollTrigger: {
+            trigger: nextCard,
+            start: 'top 62%',
+            end: 'top 20%',
+            scrub: true,
+            invalidateOnRefresh: true,
+          },
+        })
+      })
+    })
+  }, { scope: sectionRef })
 
   return (
-    <section className="orb-band orb-band-roles" id="who-its-for" aria-labelledby="roles-title">
+    <section ref={sectionRef} className="orb-band orb-band-roles" id="who-its-for" aria-labelledby="roles-title">
       <div className="o-wrap">
         <div className="orb-editorial-head">
           <p className="orb-eyebrow is-accent">WHO IT&apos;S FOR</p>
@@ -390,41 +391,37 @@ export function WhoItsForPanels() {
         </div>
 
         <div className="orb-panels orb-panels-pinned">
-          {ROLES.map(({ id, num, label, benefit, accent, Icon }, index) => {
-            const isActive = activeId === id
-            return (
-              <article
-                key={id}
-                ref={(el) => { panelRefs.current[id] = el }}
-                data-role-id={id}
-                className={`orb-panel${isActive ? ' is-active' : ''}`}
-                style={{ '--panel-accent': accent, '--card-index': index }}
-              >
-                <span className="orb-panel-glow" aria-hidden="true" />
+          {ROLES.map(({ id, num, label, benefit, accent, Icon }, index) => (
+            <article
+              key={id}
+              ref={(el) => { panelRefs.current[index] = el }}
+              data-role-id={id}
+              className="orb-panel is-active"
+              style={{ '--panel-accent': accent, '--card-index': index }}
+            >
+              <span className="orb-panel-glow" aria-hidden="true" />
 
-                <div className="orb-panel-head">
-                  <span className="orb-panel-num">{num}</span>
-                  <span className="orb-panel-icon" style={{ color: accent }} aria-hidden="true">
-                    <Icon size={18} strokeWidth={1.75} />
-                  </span>
-                </div>
+              <div className="orb-panel-head">
+                <span className="orb-panel-num">{num}</span>
+                <span className="orb-panel-icon" style={{ color: accent }} aria-hidden="true">
+                  <Icon size={18} strokeWidth={1.75} />
+                </span>
+              </div>
 
-                {/* Desktop & mobile illustration */}
-                <div className="orb-panel-visual" aria-hidden="true">
-                  <PanelIllustration id={id} />
-                </div>
+              <div className="orb-panel-visual" aria-hidden="true">
+                <PanelIllustration id={id} />
+              </div>
 
-                <div className="orb-panel-foot">
-                  <h3 className="orb-panel-title">{label}</h3>
-                  <div className="orb-panel-collapse">
-                    <div className="orb-panel-collapse-inner">
-                      <p className="orb-panel-benefit">{benefit}</p>
-                    </div>
+              <div className="orb-panel-foot">
+                <h3 className="orb-panel-title">{label}</h3>
+                <div className="orb-panel-collapse">
+                  <div className="orb-panel-collapse-inner">
+                    <p className="orb-panel-benefit">{benefit}</p>
                   </div>
                 </div>
-              </article>
-            )
-          })}
+              </div>
+            </article>
+          ))}
         </div>
       </div>
     </section>

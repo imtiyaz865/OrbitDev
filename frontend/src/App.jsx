@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
+import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
 import { ThemeProvider } from "./hooks/ThemeContext.jsx";
 import { PageTransitionProvider } from "./hooks/PageTransitionContext.jsx";
 import { publicRouteImporters } from "./utils/routePreload.js";
@@ -12,6 +13,7 @@ const CommunitiesPage = lazy(publicRouteImporters.CommunitiesPage);
 const EventDetailPage = lazy(publicRouteImporters.EventDetailPage);
 const AttendingPage = lazy(() => import("./pages/AttendingPage.jsx").then((module) => ({ default: module.AttendingPage })));
 const HostingPage = lazy(() => import("./pages/HostingPage.jsx").then((module) => ({ default: module.HostingPage })));
+const CollaborationsPage = lazy(() => import("./pages/CollaborationsPage.jsx").then((module) => ({ default: module.CollaborationsPage })));
 const ComingSoonPage = lazy(() => import("./pages/ComingSoonPage.jsx").then((module) => ({ default: module.ComingSoonPage })));
 const NotFoundPage = lazy(publicRouteImporters.NotFoundPage);
 const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage.jsx").then((module) => ({ default: module.AdminLoginPage })));
@@ -35,8 +37,9 @@ export default function App() {
   return (
     <ThemeProvider>
       <PageTransitionProvider>
-        <Suspense fallback={<RouteLoading />}>
-          <Routes>
+        <ErrorBoundary>
+          <Suspense fallback={<RouteLoading />}>
+            <Routes>
             <Route element={<PublicLayout />}>
               <Route path="/" element={<HomePage />} />
               <Route path="/events" element={<EventsPage />} />
@@ -45,6 +48,7 @@ export default function App() {
               <Route path="/communities" element={<CommunitiesPage />} />
               <Route path="/attending" element={<AttendingPage />} />
               <Route path="/hosting" element={<HostingPage />} />
+              <Route path="/collaborate" element={<CollaborationsPage />} />
               <Route path="/coming-soon" element={<ComingSoonPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
@@ -62,7 +66,8 @@ export default function App() {
             </Route>
             <Route path="/reset-password" element={<ResetPassword />} />
           </Routes>
-        </Suspense>
+          </Suspense>
+        </ErrorBoundary>
       </PageTransitionProvider>
     </ThemeProvider>
   );

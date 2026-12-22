@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Globe, Instagram, Linkedin, Search, X } from 'lucide-react'
 import { api } from '../services/api.js'
@@ -143,9 +143,13 @@ export function CommunitiesPage() {
   const listboxId = useId()
   const searchWrapRef = useRef(null)
 
+  const [retryCount, setRetryCount] = useState(0)
+  const retryLoad = useCallback(() => setRetryCount((c) => c + 1), [])
+
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
+    setError('')
     api.getCommunities(controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
@@ -154,14 +158,14 @@ export function CommunitiesPage() {
         setError('')
       })
       .catch((err) => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || err?.name === 'AbortError') return
         setError(err.message || 'Could not load communities.')
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [])
+  }, [retryCount])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -342,7 +346,12 @@ export function CommunitiesPage() {
         </div>
 
         {error ? (
-          <p className="o-comm-empty">{error}</p>
+          <div className="o-comm-empty o-comm-error" role="alert">
+            <p>{error}</p>
+            <button type="button" className="orb-retry-btn" onClick={retryLoad}>
+              Try again
+            </button>
+          </div>
         ) : loading ? (
           <div className="o-comm-grid" aria-hidden="true">
             {Array.from({ length: 8 }).map((_, idx) => (

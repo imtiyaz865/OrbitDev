@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import nodemailer from 'nodemailer'
 import { TZ } from '../config/timezone.js'
-import { createEventWorkbook } from './eventWorkbook.js'
+import { createEventWorkbook, workbookColumns } from './eventWorkbook.js'
 
 const pageSize = 500
+const REPORT_EVENT_COLUMNS = [...new Set([...workbookColumns.events, ...Object.keys(workbookColumns.related)])].join(',')
 
 export function getClosedReportPeriod(date = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
@@ -19,7 +20,7 @@ export async function fetchAllEvents(supabase) {
   const events = []
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabase.from('events')
-      .select('*')
+      .select(REPORT_EVENT_COLUMNS)
       .order('created_at', { ascending: true })
       .range(from, from + pageSize - 1)
     if (error) throw error

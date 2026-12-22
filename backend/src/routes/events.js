@@ -12,7 +12,7 @@ import {
 
 export const eventsRouter = Router()
 
-const CACHE_HEADER = 'public, max-age=60, stale-while-revalidate=300'
+const CACHE_HEADER = 'public, max-age=60, s-maxage=60, stale-while-revalidate=300'
 const MAX_WEEKEND_ROWS = 200
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 const rangeSchema = z.object({
@@ -32,14 +32,14 @@ function isMissingColumnError(error) {
     || /could not find the ['"]?[^'"]+['"]? column/i.test(message)
 }
 
-function isSaturdayToSunday(start, end) {
+function isValidRange(start, end) {
   const startDate = new Date(`${start}T12:00:00Z`)
   const endDate = new Date(`${end}T12:00:00Z`)
+  const diffDays = (endDate.getTime() - startDate.getTime()) / 86_400_000
   return !Number.isNaN(startDate.getTime())
     && !Number.isNaN(endDate.getTime())
-    && startDate.getUTCDay() === 6
-    && endDate.getUTCDay() === 0
-    && endDate.getTime() - startDate.getTime() === 86_400_000
+    && diffDays >= 0
+    && diffDays <= 120
 }
 
 eventsRouter.get('/weekends', asyncHandler(async (request, response) => {
@@ -48,8 +48,8 @@ eventsRouter.get('/weekends', asyncHandler(async (request, response) => {
       start: request.query.start,
       end: request.query.end,
     })
-    if (!range.success || !isSaturdayToSunday(range.data.start, range.data.end)) {
-      return response.status(400).json({ error: { message: 'Provide a Saturday start date and the following Sunday.' } })
+    if (!range.success || !isValidRange(range.data.start, range.data.end)) {
+      return response.status(400).json({ error: { message: 'Provide a valid start and end date range (up to 120 days).' } })
     }
     const paging = parsePublicPagination(request.query, { defaultLimit: MAX_WEEKEND_ROWS, maxLimit: 100 })
     if (paging.error) {

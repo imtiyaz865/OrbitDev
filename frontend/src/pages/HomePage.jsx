@@ -16,6 +16,10 @@ const TeamSection = lazy(() => import('../components/AboutSection.jsx').then((m)
 const CollaborationsSection = lazy(() => import('../components/Collaborations.jsx').then((m) => ({ default: m.CollaborationsSection })))
 const ChooseOrbitCta = lazy(() => import('../components/ChooseOrbitCta.jsx').then((m) => ({ default: m.ChooseOrbitCta })))
 
+function SectionSkeleton({ minHeight }) {
+  return <div className="orb-section-skeleton" style={{ minHeight }} aria-hidden="true" />
+}
+
 const GALAXY_COLORS = ['#F5F7FA', '#F5F7FA', '#F5F7FA', '#E2ECFF', '#A4AFCA', '#91E9DF']
 
 function createSeededRandom(seed) {
@@ -185,7 +189,7 @@ export function HomePage() {
   useSeo({ path: '/', jsonLd: siteJsonLd() })
 
   const weekend = getNextWeekend()
-  const { events, loading, error } = useWeekendEvents(weekend)
+  const { events, loading, error, retry } = useWeekendEvents(weekend)
 
   const pageRef = useRef(null)
   const heroRef = useRef(null)
@@ -378,25 +382,36 @@ export function HomePage() {
         initialEvents={events}
         initialLoading={loading}
         initialError={error}
+        onRetry={retry}
       />
 
-      <Suspense fallback={null}>
-        {/* B. Interactive Orbit Experience */}
+      {/* B. Interactive Orbit Experience */}
+      <Suspense fallback={<SectionSkeleton minHeight={520} />}>
         <OrbitDiscovery events={events} loading={loading} />
+      </Suspense>
 
-        {/* D. Who It's For — 4 Tall Expanding Panels */}
+      {/* D. Who It's For — 4 Tall Expanding Panels */}
+      <Suspense fallback={<SectionSkeleton minHeight={640} />}>
         <WhoItsForPanels />
+      </Suspense>
 
-        {/* E. About + Giant Stats & F. What We Do (01 / 02 / 03) */}
+      {/* E. About + Giant Stats & F. What We Do (01 / 02 / 03) */}
+      <Suspense fallback={<SectionSkeleton minHeight={720} />}>
         <AboutSection />
+      </Suspense>
 
-        {/* G. Collaborations Bento Grid */}
+      {/* G. Collaborations Bento Grid */}
+      <Suspense fallback={<SectionSkeleton minHeight={520} />}>
         <CollaborationsSection />
+      </Suspense>
 
-        {/* H. Team Behind The Orbit */}
+      {/* H. Team Behind The Orbit */}
+      <Suspense fallback={<SectionSkeleton minHeight={480} />}>
         <TeamSection />
+      </Suspense>
 
-        {/* I. Final CTA — Choose Your Orbit */}
+      {/* I. Final CTA — Choose Your Orbit */}
+      <Suspense fallback={<SectionSkeleton minHeight={420} />}>
         <ChooseOrbitCta events={events} loading={loading} error={error} />
       </Suspense>
     </div>

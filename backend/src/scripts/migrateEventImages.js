@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { getSupabase } from '../services/supabase.js'
+import { withGlobalJobLock } from '../services/jobLock.js'
 import {
   applyEventImageResult,
   ingestEventBanner,
@@ -178,7 +179,7 @@ async function main() {
   }, null, 2))
 }
 
-main().catch((error) => {
+withGlobalJobLock('migrate_event_images', main).catch((error) => {
   console.error('Event image migration failed:', error.message)
   process.exit(1)
 })

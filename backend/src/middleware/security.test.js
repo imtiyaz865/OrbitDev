@@ -170,7 +170,7 @@ test('hardening sets helmet headers, disables x-powered-by, enforces 100kb JSON 
   assert.equal(detailRes.headers.get('x-powered-by'), null)
   assert.equal(detailRes.headers.get('x-frame-options'), 'DENY')
   assert.equal(detailRes.headers.get('x-content-type-options'), 'nosniff')
-  assert.equal(detailRes.headers.get('cache-control'), 'public, max-age=60, stale-while-revalidate=300')
+  assert.equal(detailRes.headers.get('cache-control'), 'public, max-age=60, s-maxage=60, stale-while-revalidate=300')
   assert.ok(detailRes.headers.get('etag'))
 
   const detailBody = (await detailRes.json()).data

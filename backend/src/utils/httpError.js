@@ -1,3 +1,5 @@
+import { logStructured } from '../services/logger.js'
+
 export class HttpError extends Error {
   constructor(status, message) {
     super(message)
@@ -8,6 +10,9 @@ export class HttpError extends Error {
 export function sendError(response, error, context = {}) {
   const err = error && typeof error === 'object' ? error : { message: String(error || 'Unknown error') }
   let status = Number.isInteger(err.status) ? err.status : 500
+  if (Number.isInteger(err.retryAfterSeconds) && err.retryAfterSeconds > 0 && !response.headersSent) {
+    response.setHeader('Retry-After', String(err.retryAfterSeconds))
+  }
   const duplicateMessage = err.constraint === 'communities_name_lower_unique_idx'
     ? 'A community with that name already exists.'
     : err.constraint === 'communities_slug_unique_idx'
@@ -36,23 +41,22 @@ export function sendError(response, error, context = {}) {
   if (databaseError) status = databaseError.status
 
   const method = context?.method || response?.req?.method || null
-  const path = context?.path || response?.req?.originalUrl || response?.req?.path || null
+  const route = context?.path || response?.req?.originalUrl || response?.req?.path || null
   if (status >= 500) {
-    console.error('Request failed:', {
+    logStructured('error', {
+      event: 'http_error',
       method,
-      path,
+      route,
       status,
       code: err.code || null,
-      message: err.message || 'Unknown error',
-      details: err.details || null,
-      hint: err.hint || null,
       constraint: err.constraint || null,
-      stack: err.stack || null,
+      message: err.message || 'Unknown error',
     })
   } else if (databaseError) {
-    console.warn('Request rejected by database constraint:', {
+    logStructured('warn', {
+      event: 'db_constraint_rejected',
       method,
-      path,
+      route,
       status,
       code: err.code,
       constraint: err.constraint || null,
@@ -61,7 +65,7 @@ export function sendError(response, error, context = {}) {
 
   const message = databaseError?.message
     || (status >= 500
-      ? 'The request could not be completed. Verify the backend Supabase configuration and check server logs.'
+      ? (status === 503 && err.code === 'circuit_open' ? err.message : 'The request could not be completed. Verify the backend Supabase configuration and check server logs.')
       : err.message)
   return response.status(status).json({
     error: { message },

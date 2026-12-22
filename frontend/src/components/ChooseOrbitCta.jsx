@@ -22,7 +22,7 @@ const ORBIT_PATHS = [
   {
     id: 'collaborating',
     label: "I'm collaborating",
-    to: '/community',
+    to: '/collaborate',
     Icon: Users,
     primary: false,
   },
@@ -108,6 +108,7 @@ export function ChooseOrbitCta({ events = [], loading = false, error = '' }) {
 
   return (
     <section
+      id="pick-your-orbit"
       className="orb-bottom-cta"
       data-orbit={activeOrbit || ''}
       aria-labelledby="bottom-cta-title"
@@ -144,6 +145,7 @@ export function ChooseOrbitCta({ events = [], loading = false, error = '' }) {
               key={id}
               ref={primary ? primaryRef : undefined}
               to={to}
+              state={{ from: '/', hash: '#pick-your-orbit' }}
               className={`orb-orbit-path${primary ? ' is-primary' : ''}${activeOrbit === id ? ' is-active' : ''}`}
               onMouseEnter={() => setActiveOrbit(id)}
               onMouseLeave={primary ? handlePrimaryPointerLeave : () => setActiveOrbit((current) => (current === id ? null : current))}

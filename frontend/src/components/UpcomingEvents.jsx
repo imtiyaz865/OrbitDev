@@ -14,6 +14,7 @@ export function UpcomingEvents({
   initialEvents = [],
   initialLoading = false,
   initialError = '',
+  onRetry = null,
 }) {
   const rowRef = useRef(null)
   const [extraBuckets, setExtraBuckets] = useState({ key: '', events: [], loading: true })
@@ -137,6 +138,16 @@ export function UpcomingEvents({
                 <EventCardSkeleton />
               </div>
             ))
+          ) : initialError && events.length === 0 ? (
+            <div className="orb-upcoming-error" role="alert">
+              <strong>Events couldn’t be loaded right now.</strong>
+              <span>{initialError}</span>
+              {typeof onRetry === 'function' && (
+                <button type="button" className="orb-retry-btn" onClick={onRetry}>
+                  Try again
+                </button>
+              )}
+            </div>
           ) : events.length === 0 ? (
             <Link className="orb-upcoming-item orb-upcoming-viewall" to="/events">
               <span className="orb-upcoming-viewall-icon">

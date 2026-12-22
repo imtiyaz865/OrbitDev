@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { getSupabase } from '../services/supabase.js'
+import { withGlobalJobLock } from '../services/jobLock.js'
 import { matchCommunity } from '../services/communityMatching.js'
 import { syncEventCommunityLink } from '../services/communityService.js'
 
@@ -83,7 +84,7 @@ async function main() {
   }, null, 2))
 }
 
-main().catch((error) => {
+withGlobalJobLock('migrate_event_communities', main).catch((error) => {
   console.error('Event community migration failed:', error.message)
   process.exit(1)
 })

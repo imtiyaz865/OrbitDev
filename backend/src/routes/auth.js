@@ -7,6 +7,7 @@ import {
   recordFailedLogin,
 } from '../middleware/security.js'
 import { getSupabase } from '../services/supabase.js'
+import { revokeToken } from '../services/tokenRevocation.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 
 export const authRouter = Router()
@@ -138,4 +139,19 @@ authRouter.post('/login', asyncHandler(async (request, response) => {
       error: { message: 'Unable to verify credentials right now. Check the Supabase connection.' },
     })
   }
+}))
+
+authRouter.post('/logout', asyncHandler(async (request, response) => {
+  response.setHeader('Cache-Control', 'private, no-store')
+  const authorization = request.get('authorization') || ''
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : ''
+  if (token) {
+    revokeToken(token)
+    try {
+      await getSupabase().auth.admin?.signOut?.(token)
+    } catch {
+      // Token is revoked locally regardless of upstream admin signOut availability
+    }
+  }
+  return response.json({ data: { logged_out: true } })
 }))

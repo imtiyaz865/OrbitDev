@@ -1,6 +1,7 @@
 import { TZ } from '../config/timezone.js'
 import { indiaToday } from './adminListing.js'
 import { isEmptyOrPlaceholder, scrapeEventWithFirecrawl } from './firecrawlService.js'
+import { withGlobalJobLock } from './jobLock.js'
 import { invalidatePublicCache } from './publicCache.js'
 import { normalizeRegistrationStatus } from './registrationStatus.js'
 import { isGenericVenue, matchVenue } from './venueMatching.js'
@@ -679,9 +680,18 @@ async function executeAutoRefreshJob({
   const effectiveConcurrency = Math.max(1, Number(concurrency) || 1)
   const todayIST = indiaToday(now)
 
+  const REFRESH_EVENT_COLUMNS = [
+    'id', 'name', 'source_url', 'status', 'start_date', 'start_time', 'end_date', 'end_time',
+    'timezone', 'attendance_mode', 'venue_name', 'address', 'city', 'venue_id',
+    'organizer_name', 'registration_url', 'registration_status', 'online_details',
+    'description', 'banner_url', 'registration_fee_type', 'registration_amount', 'registration_currency',
+    'auto_update_enabled', 'last_checked_at', 'last_changed_at', 'refresh_fail_count',
+    'needs_review', 'manually_edited_fields', 'suggested_status', 'review_reason', 'field_provenance',
+  ].join(',')
+
   const { data: rows, error } = await supabase
     .from('events')
-    .select('*')
+    .select(REFRESH_EVENT_COLUMNS)
     .is('deleted_at', null)
     .not('source_url', 'is', null)
     .gte('start_date', todayIST)
@@ -706,12 +716,35 @@ async function executeAutoRefreshJob({
     }
   }
 
+  const dailyBudget = Math.max(1, Number(process.env.FIRECRAWL_DAILY_BUDGET) || 300)
+  let callsToday = 0
+  if (!dryRun) {
+    try {
+      const { data: usageRow } = await supabase
+        .from('firecrawl_usage_daily')
+        .select('calls_count')
+        .eq('usage_date', todayIST)
+        .maybeSingle()
+      callsToday = usageRow?.calls_count ?? 0
+    } catch {
+      callsToday = 0
+    }
+  }
+  const remainingBudget = Math.max(0, dailyBudget - callsToday)
+
   const processed = []
   let consecutiveRateLimits = 0
   let stoppedEarly = false
   let liveCallsMade = 0
 
   for (let i = 0; i < dueEvents.length; i += effectiveConcurrency) {
+    if (!dryRun && liveCallsMade >= remainingBudget) {
+      stoppedEarly = true
+      for (let j = i; j < dueEvents.length; j += 1) {
+        skipped.push({ id: dueEvents[j].id, name: dueEvents[j].name, reason: 'daily_budget_reached' })
+      }
+      break
+    }
     if (stoppedEarly) {
       for (let j = i; j < dueEvents.length; j += 1) {
         skipped.push({ id: dueEvents[j].id, name: dueEvents[j].name, reason: 'rate_limit_batch_stopped' })
@@ -816,7 +849,7 @@ export async function runAutoRefreshJob(options = {}) {
     error.code = 'refresh_in_progress'
     throw error
   }
-  const runPromise = executeAutoRefreshJob(options)
+  const runPromise = withGlobalJobLock('firecrawl_refresh', () => executeAutoRefreshJob(options))
   activeRefreshRunPromise = runPromise
   try {
     return await runPromise

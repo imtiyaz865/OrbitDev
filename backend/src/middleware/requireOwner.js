@@ -1,10 +1,12 @@
 import { getSupabase } from '../services/supabase.js'
+import { isTokenRevoked } from '../services/tokenRevocation.js'
 
 export async function requireOwner(request, response, next) {
   try {
     const authorization = request.get('authorization') || ''
     const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
     if (!token) return response.status(401).json({ error: { message: 'Sign in to continue.' } })
+    if (isTokenRevoked(token)) return response.status(401).json({ error: { message: 'Your session has ended. Sign in again.' } })
 
     const supabase = getSupabase()
     const { data: { user }, error: authError } = await supabase.auth.getUser(token)

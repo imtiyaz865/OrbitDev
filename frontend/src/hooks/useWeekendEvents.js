@@ -18,7 +18,7 @@ export function useWeekendEvents(weekend) {
         setState({ events: Array.isArray(result) ? result : result?.events || [], loading: false, error: '' })
       })
       .catch((error) => {
-        if (controller.signal.aborted || error.name === 'AbortError') return
+        if (controller.signal.aborted) return
         setState({ events: [], loading: false, error: error.message || 'Events could not be loaded.' })
       })
     return () => controller.abort()

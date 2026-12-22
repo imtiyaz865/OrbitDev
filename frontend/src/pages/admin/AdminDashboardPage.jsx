@@ -131,6 +131,7 @@ function missingRequirements(fields) {
 
 export function AdminDashboardPage() {
   const [events, setEvents] = useState([])
+  const [usage, setUsage] = useState(null)
   const [url, setUrl] = useState('')
   const [stage, setStage] = useState('')
   const [error, setError] = useState('')
@@ -153,6 +154,7 @@ export function AdminDashboardPage() {
 
   useEffect(() => {
     refreshEvents().catch((err) => setEventsError(err.message))
+    adminApi.getUsage().then(setUsage).catch(() => {})
   }, [refreshEvents])
 
   function requireCorrections(extraction) {
@@ -414,7 +416,12 @@ export function AdminDashboardPage() {
       </section>
 
       <div className="admin-section-heading recent-heading"><div><h2>Recent events</h2></div><Link to="/admin/events" className="admin-inline-link">All events <ArrowRight size={14} /></Link></div>
-      {eventsError && <div className="admin-alert" role="alert">The recent event list could not be refreshed: {eventsError}</div>}
+      {eventsError && (
+        <div className="admin-alert" role="alert">
+          <span>The recent event list could not be refreshed: {eventsError}</span>
+          <button type="button" className="admin-inline-retry" onClick={() => refreshEvents().catch((err) => setEventsError(err.message))}>Try again</button>
+        </div>
+      )}
       {events.length ? <div className="recent-events" role="list">
         {events.map((event) => <article className="recent-event-row" role="listitem" key={event.id}>
           <EventImage className="recent-event-image" src={event.banner_url} width={120} fallback={<span className="recent-event-image recent-event-image-empty"><Ticket size={16} /></span>} />
@@ -424,6 +431,47 @@ export function AdminDashboardPage() {
           <Link className="recent-event-action" to={`/admin/events/${event.id}/edit`} aria-label={`Open ${event.name}`}><ArrowUpRight size={15} /></Link>
         </article>)}
       </div> : <div className="admin-empty recent-empty"><Ticket size={20} /><strong>{eventsError ? 'Your events could not be loaded' : 'No events yet'}</strong>{eventsError && <span>{eventsError}</span>}<Link to="/admin/events/new/edit"><Plus size={14} /> Create an event</Link></div>}
+
+      {usage && (() => {
+        const callsToday = usage.firecrawl?.calls_today ?? 0
+        const dailyBudget = Math.max(1, usage.firecrawl?.daily_budget ?? 300)
+        const firecrawlPct = Math.min(100, Math.round((callsToday / dailyBudget) * 100))
+        const memoryMb = usage.runtime?.memory_mb ?? 0
+        const memoryPct = Math.min(100, Math.round((memoryMb / 512) * 100))
+        const tone = (pct) => (pct >= 90 ? 'is-danger' : pct >= 70 ? 'is-warning' : '')
+        return (
+          <section className="admin-usage-card" aria-label="Free-tier and runtime usage">
+            <div className="admin-usage-header">
+              <h2>Platform usage</h2>
+              <span>Uptime {Math.floor((usage.runtime?.uptime_s ?? 0) / 60)}m</span>
+            </div>
+            <div className="admin-usage-grid">
+              <div className={`admin-usage-metric ${tone(firecrawlPct)}`}>
+                <div className="admin-usage-label">
+                  <span>Firecrawl today</span>
+                  <strong>{callsToday} / {dailyBudget}</strong>
+                </div>
+                <div className="admin-usage-bar" aria-hidden="true"><span style={{ width: `${firecrawlPct}%` }} /></div>
+              </div>
+              <div className={`admin-usage-metric ${tone(memoryPct)}`}>
+                <div className="admin-usage-label">
+                  <span>Backend RAM (512 MB cap)</span>
+                  <strong>{memoryMb} MB ({memoryPct}%)</strong>
+                </div>
+                <div className="admin-usage-bar" aria-hidden="true"><span style={{ width: `${memoryPct}%` }} /></div>
+              </div>
+              <div className="admin-usage-metric">
+                <div className="admin-usage-label">
+                  <span>Database records</span>
+                  <strong>
+                    {usage.rows?.events ?? 0} events · {usage.rows?.communities ?? 0} communities · {usage.rows?.venues ?? 0} venues · {usage.rows?.collaborations ?? 0} collaborations
+                  </strong>
+                </div>
+              </div>
+            </div>
+          </section>
+        )
+      })()}
     </div>
   )
 }
