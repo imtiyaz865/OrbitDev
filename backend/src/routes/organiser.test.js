@@ -281,3 +281,37 @@ test('per-username short-delay throttle returns 429 with Retry-After <= 30s afte
   const retryAfter = Number(throttled.headers.get('retry-after'))
   assert.ok(retryAfter > 0 && retryAfter <= 30)
 })
+
+test('create -> reset -> login succeeds immediately with real scrypt hashing and username lookup', async () => {
+  const createRes = await fetch(`${baseUrl}/api/admin/organisers`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer owner-token',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ community_id: communityId, username: 'reacthyderabad' }),
+  })
+  assert.equal(createRes.status, 201)
+  const created = (await createRes.json()).data
+
+  const resetRes = await fetch(`${baseUrl}/api/admin/organisers/${created.account.id}/reset-password`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer owner-token' },
+  })
+  assert.equal(resetRes.status, 200)
+  const resetBody = (await resetRes.json()).data
+  assert.notEqual(resetBody.generated_password, created.generated_password)
+
+  const loginRes = await fetch(`${baseUrl}/api/organiser/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+    body: JSON.stringify({
+      username: 'reacthyderabad',
+      password: resetBody.generated_password,
+    }),
+  })
+  assert.equal(loginRes.status, 200)
+  const loginBody = await loginRes.json()
+  assert.equal(loginBody.data.username, 'reacthyderabad')
+  assert.equal(loginBody.data.community_id, communityId)
+})
