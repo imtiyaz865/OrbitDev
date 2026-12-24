@@ -42,6 +42,7 @@ import {
 import {
   generateOrganiserPassword,
   hashPassword,
+  validateCustomOrganiserPassword,
 } from '../services/organiserAuthService.js'
 import { eventAttendanceSchema } from '../services/organiserDataService.js'
 import {
@@ -1909,6 +1910,11 @@ const createOrganiserSchema = z.object({
   community_id: z.string().uuid('Select a valid community.'),
   username: z.string().trim().min(3, 'Username must be at least 3 characters.').max(64)
     .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain only letters, numbers, dots, underscores, and hyphens.'),
+  password: z.string().optional(),
+})
+
+const resetOrganiserPasswordSchema = z.object({
+  password: z.string().optional(),
 })
 
 const organiserStatusSchema = z.object({
@@ -1963,15 +1969,40 @@ adminRouter.post('/organisers', async (request, response) => {
       return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
     }
 
-    const generatedPassword = generateOrganiserPassword(20)
-    const passwordHash = await hashPassword(generatedPassword)
+    const supabase = getSupabase()
+    const normalizedUsername = parsed.data.username.trim().toLowerCase()
+    const hasCustomPassword = parsed.data.password !== undefined
+
+    let plainPassword
+    if (hasCustomPassword) {
+      const { data: community, error: commErr } = await supabase
+        .from('communities')
+        .select('id,name')
+        .eq('id', parsed.data.community_id)
+        .maybeSingle()
+      if (commErr) throw commErr
+      if (!community) return response.status(400).json({ error: { message: 'Selected community does not exist.' } })
+
+      const ruleError = validateCustomOrganiserPassword(parsed.data.password, {
+        username: normalizedUsername,
+        communityName: community.name || '',
+      })
+      if (ruleError) {
+        return response.status(400).json({ error: { message: ruleError } })
+      }
+      plainPassword = parsed.data.password
+    } else {
+      plainPassword = generateOrganiserPassword(20)
+    }
+
+    const passwordHash = await hashPassword(plainPassword)
     const now = new Date().toISOString()
 
-    const { data, error } = await getSupabase()
+    const { data, error } = await supabase
       .from('organiser_accounts')
       .insert({
         community_id: parsed.data.community_id,
-        username: parsed.data.username.trim().toLowerCase(),
+        username: normalizedUsername,
         password_hash: passwordHash,
         is_active: true,
         token_version: 1,
@@ -1983,10 +2014,9 @@ adminRouter.post('/organisers', async (request, response) => {
     if (error) throw error
 
     return response.status(201).json({
-      data: {
-        account: data,
-        generated_password: generatedPassword,
-      },
+      data: hasCustomPassword
+        ? { account: data }
+        : { account: data, generated_password: plainPassword },
     })
   } catch (error) {
     return sendOrganiserAdminError(response, error)
@@ -1995,17 +2025,43 @@ adminRouter.post('/organisers', async (request, response) => {
 
 adminRouter.post('/organisers/:id/reset-password', async (request, response) => {
   try {
+    const parsed = resetOrganiserPasswordSchema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Invalid password payload.' } })
+    }
+
     const supabase = getSupabase()
     const { data: current, error: readError } = await supabase
       .from('organiser_accounts')
-      .select('id,token_version')
+      .select('id,community_id,username,token_version')
       .eq('id', request.params.id)
       .maybeSingle()
     if (readError) throw readError
     if (!current) return response.status(404).json({ error: { message: 'Organiser account not found.' } })
 
-    const generatedPassword = generateOrganiserPassword(20)
-    const passwordHash = await hashPassword(generatedPassword)
+    const hasCustomPassword = parsed.data.password !== undefined
+    let plainPassword
+    if (hasCustomPassword) {
+      const { data: community, error: commErr } = await supabase
+        .from('communities')
+        .select('name')
+        .eq('id', current.community_id)
+        .maybeSingle()
+      if (commErr) throw commErr
+
+      const ruleError = validateCustomOrganiserPassword(parsed.data.password, {
+        username: current.username || '',
+        communityName: community?.name || '',
+      })
+      if (ruleError) {
+        return response.status(400).json({ error: { message: ruleError } })
+      }
+      plainPassword = parsed.data.password
+    } else {
+      plainPassword = generateOrganiserPassword(20)
+    }
+
+    const passwordHash = await hashPassword(plainPassword)
     const now = new Date().toISOString()
 
     const { data, error } = await supabase
@@ -2021,10 +2077,9 @@ adminRouter.post('/organisers/:id/reset-password', async (request, response) => 
     if (error) throw error
 
     return response.json({
-      data: {
-        account: data,
-        generated_password: generatedPassword,
-      },
+      data: hasCustomPassword
+        ? { account: data }
+        : { account: data, generated_password: plainPassword },
     })
   } catch (error) {
     return sendOrganiserAdminError(response, error)

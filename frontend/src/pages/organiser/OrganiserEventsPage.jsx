@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, MapPin, RefreshCw, Search } from 'lucide-react'
+import { Clock, MapPin, RefreshCw, Search } from 'lucide-react'
 import { organiserApi } from '../../services/organiserApi.js'
+import {
+  formatDateBlock,
+  formatDisplayTime,
+  formatMonthHeading,
+} from '../../utils/organiserFormat.js'
 
 export function OrganiserEventsPage() {
   const [events, setEvents] = useState([])
@@ -39,62 +44,112 @@ export function OrganiserEventsPage() {
     ))
   }, [events, search])
 
+  const groupedByMonth = useMemo(() => {
+    const groups = new Map()
+    for (const ev of filtered) {
+      const monthKey = ev.start_date ? ev.start_date.slice(0, 7) : 'unscheduled'
+      if (!groups.has(monthKey)) groups.set(monthKey, [])
+      groups.get(monthKey).push(ev)
+    }
+    return [...groups.entries()].map(([monthKey, items]) => ({
+      monthKey,
+      label: formatMonthHeading(monthKey),
+      items,
+    }))
+  }, [filtered])
+
   return (
-    <div className="admin-page">
-      <div className="admin-page-heading">
+    <div>
+      <header className="org-page-header">
         <div>
-          <span className="admin-eyebrow">CLASH CHECK · READ-ONLY</span>
           <h1>Upcoming events ({filtered.length})</h1>
-          <p>All published upcoming events across Hyderabad communities so you can avoid date clashes.</p>
+          <p className="org-page-subtitle">
+            Published upcoming events across Hyderabad communities to help avoid date clashes.
+          </p>
         </div>
-        <label className="admin-search">
-          <Search size={16} />
-          <input
-            type="search"
-            placeholder="Search event, community, or venue…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-      </div>
+        <div className="org-header-actions">
+          <label className="org-search-field">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search upcoming events"
+              placeholder="Search event, community, or venue…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+        </div>
+      </header>
 
       {error && (
-        <div className="admin-alert" role="alert">
+        <div className="org-alert" role="alert">
           <span>{error}</span>
-          <button type="button" className="admin-inline-retry" onClick={() => loadEvents()}>
-            <RefreshCw size={13} /> Retry
+          <button type="button" className="org-btn" onClick={() => loadEvents()}>
+            <RefreshCw size={13} aria-hidden="true" /> Retry
           </button>
         </div>
       )}
 
       {loading ? (
-        <div className="admin-skeleton-list" role="status" aria-label="Loading upcoming events">
-          {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+        <div className="org-skeleton-stack" role="status" aria-label="Loading upcoming events">
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
         </div>
-      ) : filtered.length === 0 ? (
-        <p className="admin-muted">No upcoming published events match your search.</p>
+      ) : groupedByMonth.length === 0 ? (
+        <p className="org-empty">
+          {search.trim() ? 'No upcoming events match your search.' : 'No upcoming published events scheduled.'}
+        </p>
       ) : (
-        <div className="sponsor-list">
-          {filtered.map((ev) => (
-            <article key={ev.id} className="sponsor-card">
-              <div className="sponsor-card-info">
-                <div className="sponsor-card-title-row">
-                  <strong>{ev.name}</strong>
-                  {ev.community_name && <span className="venue-meta-chip">{ev.community_name}</span>}
-                </div>
-                <div className="venue-meta-row">
-                  <span>
-                    <CalendarDays size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                    {ev.start_date}{ev.start_time ? ` · ${ev.start_time.slice(0, 5)}` : ''}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className={!ev.venue_name ? 'venue-not-specified' : undefined}>
-                    <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                    {ev.venue_name || (ev.attendance_mode === 'online' ? 'Online' : 'Venue TBA')}
-                  </span>
-                </div>
+        <div className="org-month-groups">
+          {groupedByMonth.map((group) => (
+            <section key={group.monthKey} className="org-month-group" aria-labelledby={`month-${group.monthKey}`}>
+              <h2 id={`month-${group.monthKey}`} className="org-month-heading">{group.label}</h2>
+              <div className="org-event-rows">
+                {group.items.map((ev) => {
+                  const dateBlock = formatDateBlock(ev.start_date)
+                  const timeLabel = formatDisplayTime(ev.start_time)
+                  const venueLabel = ev.venue_name || (ev.attendance_mode === 'online' ? 'Online' : 'Venue TBA')
+                  return (
+                    <article
+                      key={ev.id}
+                      className={`org-event-row${ev.is_own_event ? ' is-own' : ''}`}
+                    >
+                      <div className="org-date-block" aria-label={ev.start_date}>
+                        <strong>{dateBlock.day}</strong>
+                        <span>{dateBlock.month}</span>
+                      </div>
+                      <div className="org-event-body">
+                        <div className="org-event-title-row">
+                          <strong>{ev.name}</strong>
+                          {ev.community_name && (
+                            <span className={`org-pill${ev.is_own_event ? ' org-pill-own' : ''}`}>
+                              {ev.community_name}
+                            </span>
+                          )}
+                          {ev.is_own_event && (
+                            <span className="org-pill org-pill-own">Your event</span>
+                          )}
+                        </div>
+                        <div className="org-event-meta">
+                          {timeLabel && (
+                            <span>
+                              <Clock size={13} aria-hidden="true" />
+                              {timeLabel}
+                            </span>
+                          )}
+                          <span>
+                            <MapPin size={13} aria-hidden="true" />
+                            {venueLabel}
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
-            </article>
+            </section>
           ))}
         </div>
       )}

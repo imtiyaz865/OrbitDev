@@ -7626,3 +7626,78 @@ img.library-event-image.is-loading {
     text-align: left;
   }
 }
+
+
+/* Phase 4+: Custom organiser password controls in AdminSettingsPage */
+.organiser-create-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.organiser-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.organiser-pw-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.organiser-pw-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.organiser-pw-input-wrap input {
+  width: 100%;
+  padding-right: 38px;
+}
+
+.organiser-pw-toggle {
+  position: absolute;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.organiser-pw-toggle:hover {
+  color: var(--text);
+}
+
+.organiser-account-row-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.organiser-reset-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.organiser-reset-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .organiser-pw-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -36,6 +36,17 @@ function isPastPublishedActiveEvent(event, todayIst) {
   )
 }
 
+function isUpcomingPublishedActiveEvent(event, todayIst) {
+  return Boolean(
+    event
+    && event.deleted_at == null
+    && event.status === 'published'
+    && !isCancelledEvent(event)
+    && event.start_date
+    && event.start_date >= todayIst,
+  )
+}
+
 /**
  * Fetches all deduplicated event IDs & rows belonging to a community
  * (either via events.community_id or via event_communities collaboration links).
@@ -107,18 +118,15 @@ export async function getCommunityPastSponsors(supabase, communityId, { search =
   if (dsErr) throw dsErr
   if (eventSponsorshipsRes.error) throw eventSponsorshipsRes.error
 
-  // Deduplicate sponsorship rows by id
   const rawById = new Map()
   for (const row of [...(directSponsorships || []), ...(eventSponsorshipsRes.data || [])]) {
     rawById.set(row.id, row)
   }
 
-  // Keep only past, published, non-cancelled, non-deleted sponsorships belonging to this community
   const validRows = []
   const missingEventIds = new Set()
   for (const row of rawById.values()) {
     if (!row.event_id) {
-      // Legacy / off-system sponsorship directly tagged to this community
       if (row.community_id === communityId && (!row.event_date || row.event_date < todayIst)) {
         validRows.push(row)
       }
@@ -126,18 +134,12 @@ export async function getCommunityPastSponsors(supabase, communityId, { search =
     }
     if (communityPastEventMap.has(row.event_id)) {
       validRows.push(row)
-    } else if (!row.event_id) {
-      // handled above
     } else {
-      // Sponsorship has community_id === communityId AND event_id not in communityPastEventMap:
-      // could be upcoming, draft, cancelled, deleted, or belonging to another community; check if needed
       missingEventIds.add(row.event_id)
     }
   }
 
   if (missingEventIds.size > 0) {
-    // Only include if the event itself is past, published, non-cancelled, non-deleted
-    // (e.g. legacy sponsorship row linked to a community's event not already matched)
     const { data: extraEvents, error: extraErr } = await supabase
       .from('events')
       .select('id,name,start_date,status,registration_status,deleted_at,venue_id,venue_name')
@@ -181,7 +183,6 @@ export async function getCommunityPastSponsors(supabase, communityId, { search =
 
   const venueMap = new Map((venuesRes.data || []).map((v) => [v.id, v.name]))
 
-  // Group valid sponsorships per sponsor, counting DISTINCT events
   const grouped = new Map()
   for (const row of validRows) {
     let entry = grouped.get(row.sponsor_id)
@@ -252,84 +253,87 @@ export async function getCommunityPastSponsors(supabase, communityId, { search =
 
 export async function getOrganiserDashboard(supabase, communityId) {
   const todayIst = todayIndiaString()
+  const currentYear = todayIst.slice(0, 4)
   const allCommunityEvents = await fetchCommunityEvents(supabase, communityId)
+
   const pastEvents = allCommunityEvents
     .filter((ev) => isPastPublishedActiveEvent(ev, todayIst))
-    .sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)))
+    .sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)))
 
-  const eventIds = pastEvents.map((ev) => ev.id)
-  let attendanceMap = new Map()
-  if (eventIds.length > 0) {
-    const { data: attRows, error: attErr } = await supabase
-      .from('event_attendance')
-      .select('event_id,actual_attendance,registrations_count')
-      .in('event_id', eventIds)
-    if (attErr) throw attErr
-    attendanceMap = new Map((attRows || []).map((r) => [r.event_id, r]))
-  }
+  const upcomingEvents = allCommunityEvents
+    .filter((ev) => isUpcomingPublishedActiveEvent(ev, todayIst))
+    .sort((a, b) => (
+      String(a.start_date).localeCompare(String(b.start_date))
+      || String(a.start_time || '').localeCompare(String(b.start_time || ''))
+    ))
 
-  let totalAttendance = 0
-  let recordedAttendanceCount = 0
-  let totalRegistrations = 0
-  let recordedRegistrationsCount = 0
-
-  const eventsSeries = pastEvents.map((ev) => {
-    const att = attendanceMap.get(ev.id)
-    const actualAttendance = att?.actual_attendance ?? null
-    const registrationsCount = att?.registrations_count ?? null
-
-    if (actualAttendance !== null) {
-      totalAttendance += actualAttendance
-      recordedAttendanceCount += 1
-    }
-    if (registrationsCount !== null) {
-      totalRegistrations += registrationsCount
-      recordedRegistrationsCount += 1
-    }
-
-    return {
-      id: ev.id,
-      name: ev.name,
-      start_date: ev.start_date,
-      venue_name: ev.venue_name || null,
-      actual_attendance: actualAttendance,
-      registrations_count: registrationsCount,
-    }
-  })
-
-  const averageAttendance = recordedAttendanceCount > 0
-    ? Math.round(totalAttendance / recordedAttendanceCount)
+  const nextUpcoming = upcomingEvents[0]
+    ? {
+        id: upcomingEvents[0].id,
+        name: upcomingEvents[0].name,
+        start_date: upcomingEvents[0].start_date,
+        start_time: upcomingEvents[0].start_time || null,
+        venue_name: upcomingEvents[0].venue_name || null,
+      }
     : null
+
+  const eventsThisYear = pastEvents.filter((ev) => ev.start_date.startsWith(`${currentYear}-`)).length
+
+  // Aggregate events per month in chronological order
+  const monthCounts = new Map()
+  for (const ev of [...pastEvents].reverse()) {
+    const monthKey = ev.start_date.slice(0, 7)
+    monthCounts.set(monthKey, (monthCounts.get(monthKey) || 0) + 1)
+  }
+  const eventsPerMonth = [...monthCounts.entries()].map(([month, count]) => ({
+    month,
+    count,
+  }))
+
+  const recentEvents = pastEvents.slice(0, 8).map((ev) => ({
+    id: ev.id,
+    name: ev.name,
+    start_date: ev.start_date,
+    start_time: ev.start_time || null,
+    venue_name: ev.venue_name || null,
+  }))
 
   const { data: pastSponsors } = await getCommunityPastSponsors(supabase, communityId)
 
   return {
     summary: {
-      total_events_held: pastEvents.length,
-      total_attendance: recordedAttendanceCount > 0 ? totalAttendance : null,
-      average_attendance: averageAttendance,
-      recorded_attendance_count: recordedAttendanceCount,
-      total_registrations: recordedRegistrationsCount > 0 ? totalRegistrations : null,
-      recorded_registrations_count: recordedRegistrationsCount,
+      events_held: pastEvents.length,
+      events_this_year: eventsThisYear,
+      sponsors_count: pastSponsors.length,
+      next_upcoming_event: nextUpcoming,
     },
-    events_series: eventsSeries,
+    events_per_month: eventsPerMonth,
+    recent_events: recentEvents,
     past_sponsors: pastSponsors,
   }
 }
 
-export async function listOrganiserUpcomingEvents(supabase) {
+export async function listOrganiserUpcomingEvents(supabase, organiserCommunityId) {
   const todayIst = todayIndiaString()
-  const { data: rows, error } = await supabase
-    .from('events')
-    .select('id,name,start_date,start_time,end_date,end_time,timezone,attendance_mode,venue_id,venue_name,city,community_id,organizer_name,registration_status')
-    .eq('status', 'published')
-    .is('deleted_at', null)
-    .gte('start_date', todayIst)
-    .order('start_date', { ascending: true })
-    .order('start_time', { ascending: true, nullsFirst: false })
-    .limit(500)
+  const [{ data: rows, error }, { data: collabRows, error: collabErr }] = await Promise.all([
+    supabase
+      .from('events')
+      .select('id,name,start_date,start_time,end_date,end_time,timezone,attendance_mode,venue_id,venue_name,city,community_id,organizer_name,registration_status')
+      .eq('status', 'published')
+      .is('deleted_at', null)
+      .gte('start_date', todayIst)
+      .order('start_date', { ascending: true })
+      .order('start_time', { ascending: true, nullsFirst: false })
+      .limit(500),
+    supabase
+      .from('event_communities')
+      .select('event_id')
+      .eq('community_id', organiserCommunityId),
+  ])
   if (error) throw error
+  if (collabErr) throw collabErr
 
+  const ownCollabIds = new Set((collabRows || []).map((r) => r.event_id))
   const activeRows = (rows || []).filter((r) => !isCancelledEvent(r))
   const commIds = [...new Set(activeRows.map((r) => r.community_id).filter(Boolean))]
   let commMap = new Map()
@@ -356,6 +360,7 @@ export async function listOrganiserUpcomingEvents(supabase) {
     city: r.city || null,
     community_id: r.community_id || null,
     community_name: (r.community_id ? commMap.get(r.community_id) : null) || r.organizer_name || null,
+    is_own_event: r.community_id === organiserCommunityId || ownCollabIds.has(r.id),
   }))
 }
 

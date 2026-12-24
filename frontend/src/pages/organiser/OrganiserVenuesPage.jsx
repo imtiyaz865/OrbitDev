@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ExternalLink, Filter, MapPin, RefreshCw, Search, X } from 'lucide-react'
+import { ExternalLink, RefreshCw, Search, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import {
   CAPACITY_RANGE_OPTIONS,
   COST_TYPE_OPTIONS,
   VENUE_TYPE_OPTIONS,
-  getCostTypeLabel,
-  getVenueTypeLabel,
 } from '../../config/venueOptions.js'
 import { organiserApi } from '../../services/organiserApi.js'
+import { extractShortArea } from '../../utils/organiserFormat.js'
 
 const VALID_SORT_OPTIONS = new Set(['name_asc', 'name_desc', 'capacity_desc', 'capacity_asc'])
 
@@ -23,6 +22,11 @@ function findCapacityRangeValue(minStr, maxStr) {
     (opt) => opt.value !== '' && opt.min === String(minStr || '') && opt.max === String(maxStr || ''),
   )
   return match ? match.value : ''
+}
+
+function formatOptionOrDash(options, value) {
+  if (!value) return '—'
+  return options.find((item) => item.value === value)?.label || value
 }
 
 export function OrganiserVenuesPage() {
@@ -118,15 +122,70 @@ export function OrganiserVenuesPage() {
   const startIndex = totalVenues === 0 ? 0 : (currentPage - 1) * pageSize
 
   return (
-    <div className="admin-page">
-      <div className="admin-page-heading">
+    <div>
+      <header className="org-page-header">
         <div>
-          <span className="admin-eyebrow">DIRECTORY · READ-ONLY</span>
           <h1>Venues ({totalVenues})</h1>
-          <p>Browse Hyderabad venues by capacity, type, and cost.</p>
+          <p className="org-page-subtitle">Find Hyderabad venues by capacity, type, and cost.</p>
         </div>
+      </header>
+
+      <div className="org-toolbar" role="search" aria-label="Search and filter venues">
+        <label className="org-search-field">
+          <Search size={15} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search venues"
+            placeholder="Search venues…"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+        </label>
         <select
-          className="venue-sort-select"
+          className="org-select"
+          aria-label="Filter by capacity range"
+          value={capacityPresetValue}
+          onChange={(e) => {
+            const found = CAPACITY_RANGE_OPTIONS.find((opt) => opt.value === e.target.value)
+            setCapacityMin(found ? found.min : '')
+            setCapacityMax(found ? found.max : '')
+            setPage(1)
+          }}
+        >
+          {CAPACITY_RANGE_OPTIONS.map((opt) => (
+            <option key={opt.value || 'any'} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+        <select
+          className="org-select"
+          aria-label="Filter by venue type"
+          value={venueType}
+          onChange={(e) => {
+            setVenueType(e.target.value)
+            setPage(1)
+          }}
+        >
+          <option value="">All venue types</option>
+          {VENUE_TYPE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+        <select
+          className="org-select"
+          aria-label="Filter by cost type"
+          value={costType}
+          onChange={(e) => {
+            setCostType(e.target.value)
+            setPage(1)
+          }}
+        >
+          <option value="">All cost types</option>
+          {COST_TYPE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+        <select
+          className="org-select"
           aria-label="Sort venues"
           value={sortOption}
           onChange={(e) => {
@@ -139,143 +198,111 @@ export function OrganiserVenuesPage() {
           <option value="capacity_desc">Capacity: High to low</option>
           <option value="capacity_asc">Capacity: Low to high</option>
         </select>
+        {hasActiveFilters && (
+          <button type="button" className="org-btn" onClick={clearFilters}>
+            <X size={13} aria-hidden="true" /> Clear
+          </button>
+        )}
       </div>
 
-      <section className="venue-filter-bar" aria-label="Filter venues">
-        <div className="venue-filter-row">
-          <label className="admin-search">
-            <Search size={16} />
-            <input
-              type="search"
-              placeholder="Search venues…"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-          </label>
-          <span className="venue-filter-label"><Filter size={14} /> Filters</span>
-          <select
-            className="venue-filter-select"
-            aria-label="Filter by capacity range"
-            value={capacityPresetValue}
-            onChange={(e) => {
-              const found = CAPACITY_RANGE_OPTIONS.find((opt) => opt.value === e.target.value)
-              setCapacityMin(found ? found.min : '')
-              setCapacityMax(found ? found.max : '')
-              setPage(1)
-            }}
-          >
-            {CAPACITY_RANGE_OPTIONS.map((opt) => (
-              <option key={opt.value || 'any'} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-          <select
-            className="venue-filter-select"
-            aria-label="Filter by venue type"
-            value={venueType}
-            onChange={(e) => {
-              setVenueType(e.target.value)
-              setPage(1)
-            }}
-          >
-            <option value="">All venue types</option>
-            {VENUE_TYPE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-          <select
-            className="venue-filter-select"
-            aria-label="Filter by cost type"
-            value={costType}
-            onChange={(e) => {
-              setCostType(e.target.value)
-              setPage(1)
-            }}
-          >
-            <option value="">All cost types</option>
-            {COST_TYPE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-          {hasActiveFilters && (
-            <button type="button" className="venue-clear-filters-btn" onClick={clearFilters}>
-              <X size={13} /> Clear filters
-            </button>
-          )}
-        </div>
-      </section>
-
       {error && (
-        <div className="admin-alert" role="alert">
+        <div className="org-alert" role="alert">
           <span>{error}</span>
-          <button type="button" className="admin-inline-retry" onClick={() => loadVenues()}>
-            <RefreshCw size={13} /> Retry
+          <button type="button" className="org-btn" onClick={() => loadVenues()}>
+            <RefreshCw size={13} aria-hidden="true" /> Retry
           </button>
         </div>
       )}
 
       {loading ? (
-        <div className="admin-skeleton-list" role="status" aria-label="Loading venues">
-          {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+        <div className="org-skeleton-stack" role="status" aria-label="Loading venues">
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
         </div>
       ) : venues.length === 0 ? (
-        <div className="venue-empty-state">
-          <p className="admin-muted">{hasActiveFilters ? 'No venues match these filters.' : 'No venues found.'}</p>
+        <div className="org-empty">
+          <p>{hasActiveFilters ? 'No venues match these filters.' : 'No venues found.'}</p>
           {hasActiveFilters && (
-            <button type="button" className="admin-secondary-button" onClick={clearFilters}>Clear filters</button>
+            <button type="button" className="org-btn" onClick={clearFilters}>Clear filters</button>
           )}
         </div>
       ) : (
         <>
-          <div className="venue-desktop-list" style={{ display: 'grid' }}>
+          <div className="org-table-wrap">
+            <table className="org-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Area</th>
+                  <th>Capacity</th>
+                  <th>Type</th>
+                  <th>Cost</th>
+                  <th>Map</th>
+                </tr>
+              </thead>
+              <tbody>
+                {venues.map((v) => (
+                  <tr key={v.id}>
+                    <td className="org-table-name">{v.name}</td>
+                    <td>{extractShortArea(v.address, v.city)}</td>
+                    <td>{v.capacity != null ? v.capacity.toLocaleString() : '—'}</td>
+                    <td>{formatOptionOrDash(VENUE_TYPE_OPTIONS, v.venue_type)}</td>
+                    <td>{formatOptionOrDash(COST_TYPE_OPTIONS, v.cost_type)}</td>
+                    <td>
+                      {v.maps_url ? (
+                        <a href={v.maps_url} target="_blank" rel="noreferrer" className="org-btn">
+                          Map <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="org-mobile-cards">
             {venues.map((v) => (
-              <article key={v.id} className="venue-desktop-card" style={{ cursor: 'default' }}>
-                <div className="venue-desktop-card-main" style={{ cursor: 'default' }}>
+              <article key={v.id} className="org-venue-card">
+                <div className="org-venue-card-head">
                   <strong>{v.name}</strong>
-                  <div className="venue-meta-row">
-                    <span className={v.capacity == null ? 'venue-not-specified' : undefined}>
-                      Capacity: {v.capacity != null ? v.capacity : 'Not specified'}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className={!v.venue_type ? 'venue-not-specified' : undefined}>
-                      Type: {getVenueTypeLabel(v.venue_type)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className={!v.cost_type ? 'venue-not-specified' : undefined}>
-                      Cost: {getCostTypeLabel(v.cost_type)}
-                    </span>
-                    {v.address && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{v.address}</span>
-                      </>
-                    )}
-                  </div>
+                  {v.maps_url && (
+                    <a href={v.maps_url} target="_blank" rel="noreferrer" className="org-btn">
+                      Map <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  )}
                 </div>
-                {v.maps_url && (
-                  <a href={v.maps_url} target="_blank" rel="noreferrer" className="sponsor-website-link">
-                    <MapPin size={13} /> Maps <ExternalLink size={11} />
-                  </a>
-                )}
+                <div className="org-venue-card-meta">
+                  <span>Area<strong>{extractShortArea(v.address, v.city)}</strong></span>
+                  <span>Capacity<strong>{v.capacity != null ? v.capacity.toLocaleString() : '—'}</strong></span>
+                  <span>Type<strong>{formatOptionOrDash(VENUE_TYPE_OPTIONS, v.venue_type)}</strong></span>
+                  <span>Cost<strong>{formatOptionOrDash(COST_TYPE_OPTIONS, v.cost_type)}</strong></span>
+                </div>
               </article>
             ))}
           </div>
-          <div className="venue-pagination">
+
+          <div className="org-pagination">
             <span>
               Showing {startIndex + 1}–{Math.min(startIndex + venues.length, totalVenues)} of {totalVenues}
             </span>
-            <div className="venue-pagination-controls">
+            <div className="org-pagination-controls">
               <button
                 type="button"
-                className="admin-secondary-button"
+                className="org-btn"
                 disabled={currentPage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 Previous
               </button>
-              <span className="venue-pagination-page">Page {currentPage} of {totalPages}</span>
+              <span>Page {currentPage} of {totalPages}</span>
               <button
                 type="button"
-                className="admin-secondary-button"
+                className="org-btn"
                 disabled={currentPage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >

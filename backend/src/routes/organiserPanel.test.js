@@ -24,8 +24,8 @@ const evCancelled = 'e6666666-6666-4666-8666-666666666666'
 const evCommBOnly = 'e7777777-7777-4777-8777-777777777777'
 
 const communities = [
-  { id: commA, name: 'React Hyderabad', slug: 'react-hyderabad' },
-  { id: commB, name: 'Cloud Native Hyd', slug: 'cloud-native-hyd' },
+  { id: commA, name: 'React Hyderabad', slug: 'react-hyderabad', logo_url: 'https://cdn.example.com/react-hyd.webp' },
+  { id: commB, name: 'Cloud Native Hyd', slug: 'cloud-native-hyd', logo_url: null },
 ]
 
 const events = [
@@ -179,24 +179,36 @@ function orgCookie() {
   return `orbit_organiser_session=${signOrganiserToken(accA)}`
 }
 
-test('organiser dashboard counts collaboration events once, keeps missing attendance null, and never mixes registrations', async () => {
+test('organiser /me returns session community logo_url and name', async () => {
+  const res = await fetch(`${baseUrl}/api/organiser/me`, { headers: { Cookie: orgCookie() } })
+  assert.equal(res.status, 200)
+  const me = (await res.json()).data
+  assert.equal(me.community_name, 'React Hyderabad')
+  assert.equal(me.community_logo_url, 'https://cdn.example.com/react-hyd.webp')
+})
+
+test('organiser dashboard counts collaboration events once, omits all audience/attendance fields, and includes next upcoming event', async () => {
   const res = await fetch(`${baseUrl}/api/organiser/dashboard?community_id=${commB}`, {
     headers: { Cookie: orgCookie() },
   })
   assert.equal(res.status, 200)
-  const { summary, events_series: series, past_sponsors: pastSponsors } = (await res.json()).data
+  const body = (await res.json()).data
+  const { summary, events_per_month: perMonth, recent_events: recent, past_sponsors: pastSponsors } = body
 
   // Held events: evPastRecorded, evPastMissingAtt, evCollabPast (draft, cancelled, upcoming, commB-only excluded)
-  assert.equal(summary.total_events_held, 3)
-  // Recorded attendance: 120 + 80 = 200 (evPastMissingAtt is null -> excluded from average, not 0, not registrations!)
-  assert.equal(summary.total_attendance, 200)
-  assert.equal(summary.recorded_attendance_count, 2)
-  assert.equal(summary.average_attendance, 100)
-  assert.equal(summary.total_registrations, 450)
+  assert.equal(summary.events_held, 3)
+  assert.equal(summary.sponsors_count, 1)
+  assert.equal(summary.next_upcoming_event, null)
+  assert.equal(summary.total_attendance, undefined)
+  assert.equal(summary.average_attendance, undefined)
+  assert.equal(summary.total_registrations, undefined)
 
-  const missingRow = series.find((e) => e.id === evPastMissingAtt)
-  assert.equal(missingRow.actual_attendance, null)
-  assert.equal(missingRow.registrations_count, 150)
+  assert.equal(perMonth.length, 3)
+  assert.equal(recent.length, 3)
+  for (const ev of recent) {
+    assert.equal(ev.actual_attendance, undefined)
+    assert.equal(ev.registrations_count, undefined)
+  }
 
   // Past sponsors include collaboration event sponsor (Postman), never commB-only Secret Cloud Sponsor
   assert.equal(pastSponsors.length, 1)

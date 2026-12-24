@@ -9,6 +9,97 @@ const SCRYPT_KEYLEN = 64
 const SCRYPT_COST = 16384 // N=2^14, r=8, p=1
 const PASSWORD_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_'
 
+const COMMON_PASSWORDS = new Set([
+  'password',
+  'password123',
+  'password1234',
+  'passphrase',
+  '123456789012',
+  '1234567890123',
+  'qwertyuiop12',
+  'qwerty123456',
+  'admin1234567',
+  'administrator',
+  'letmein12345',
+  'welcome12345',
+  'changeme1234',
+  'iloveyou1234',
+  'organiser123',
+  'organizer123',
+  'community123',
+  'theorbit1234',
+])
+
+function stripNonAlphaNum(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function stripDigitsAndSymbols(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z]/g, '')
+}
+
+function isSequentialRun(text) {
+  if (text.length < 8) return false
+  let asc = 1
+  let desc = 1
+  for (let i = 1; i < text.length; i += 1) {
+    const diff = text.charCodeAt(i) - text.charCodeAt(i - 1)
+    asc = diff === 1 ? asc + 1 : 1
+    desc = diff === -1 ? desc + 1 : 1
+    if (asc >= 8 || desc >= 8) return true
+  }
+  return false
+}
+
+export function validateCustomOrganiserPassword(password, { username = '', communityName = '' } = {}) {
+  if (typeof password !== 'string') {
+    return 'Password must be a string.'
+  }
+  if (password.length < 12) {
+    return 'Password must be at least 12 characters.'
+  }
+  if (password.length > 64) {
+    return 'Password must be 64 characters or fewer.'
+  }
+
+  const lower = password.toLowerCase()
+  const alphaNum = stripNonAlphaNum(password)
+  const lettersOnly = stripDigitsAndSymbols(password)
+
+  const normUsername = stripNonAlphaNum(username)
+  if (
+    (username && username.trim().length >= 3 && lower.includes(username.trim().toLowerCase()))
+    || (normUsername.length >= 3 && (alphaNum.includes(normUsername) || lettersOnly.includes(stripDigitsAndSymbols(username))))
+  ) {
+    return 'Password cannot contain the account username.'
+  }
+
+  const normCommunity = stripNonAlphaNum(communityName)
+  const communityLetters = stripDigitsAndSymbols(communityName)
+  if (
+    (communityName && communityName.trim().length >= 3 && lower.includes(communityName.trim().toLowerCase()))
+    || (normCommunity.length >= 3 && alphaNum.includes(normCommunity))
+    || (communityLetters.length >= 4 && lettersOnly.includes(communityLetters))
+  ) {
+    return 'Password cannot contain the community name.'
+  }
+
+  // Reject repeated single/pair characters, sequential runs, or common passwords (with or without trailing digits)
+  const trimmedLower = lower.trim()
+  const withoutTrailingDigits = alphaNum.replace(/\d+$/, '')
+  if (
+    new Set(trimmedLower.replace(/\s+/g, '')).size <= 2
+    || isSequentialRun(alphaNum)
+    || COMMON_PASSWORDS.has(alphaNum)
+    || COMMON_PASSWORDS.has(withoutTrailingDigits)
+    || ['password', 'qwerty', 'letmein', 'welcome', 'changeme', 'admin'].some((w) => lettersOnly === w)
+  ) {
+    return 'Choose a less common or predictable password.'
+  }
+
+  return null
+}
+
 // Precomputed valid scrypt hash used when a username is not found so timing stays uniform.
 const DUMMY_SALT = '00000000000000000000000000000000'
 const DUMMY_HASH_PROMISE = scryptAsync('dummy-password-for-timing', DUMMY_SALT, SCRYPT_KEYLEN, { N: SCRYPT_COST, r: 8, p: 1 })

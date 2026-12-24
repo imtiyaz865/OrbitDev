@@ -1,7 +1,37 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Copy, KeyRound, LoaderCircle, RefreshCw, ShieldAlert, UserCheck, UserX } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldAlert, UserCheck, UserX } from 'lucide-react'
 import { toast } from 'react-toastify'
 import { adminApi } from '../../services/adminApi.js'
+
+function PasswordField({ label, value, onChange, show, onToggleShow, disabled, placeholder = '' }) {
+  return (
+    <label className="admin-field">
+      <span>{label}</span>
+      <div className="organiser-pw-input-wrap">
+        <input
+          type={show ? 'text' : 'password'}
+          required
+          minLength={12}
+          maxLength={64}
+          disabled={disabled}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          autoComplete="new-password"
+        />
+        <button
+          type="button"
+          className="organiser-pw-toggle"
+          onClick={onToggleShow}
+          aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          aria-pressed={show}
+        >
+          {show ? <EyeOff size={15} /> : <Eye size={15} />}
+        </button>
+      </div>
+    </label>
+  )
+}
 
 export function OrganiserAccessSection() {
   const [communities, setCommunities] = useState([])
@@ -11,10 +41,19 @@ export function OrganiserAccessSection() {
 
   const [communityId, setCommunityId] = useState('')
   const [username, setUsername] = useState('')
+  const [createMode, setCreateMode] = useState('generate') // 'generate' | 'custom'
+  const [createPassword, setCreatePassword] = useState('')
+  const [createConfirm, setCreateConfirm] = useState('')
+  const [showCreatePw, setShowCreatePw] = useState(false)
   const [creating, setCreating] = useState(false)
+
+  const [resetTarget, setResetTarget] = useState(null)
+  const [resetMode, setResetMode] = useState('generate') // 'generate' | 'custom'
+  const [resetPassword, setResetPassword] = useState('')
+  const [resetConfirm, setResetConfirm] = useState('')
+  const [showResetPw, setShowResetPw] = useState(false)
   const [busyId, setBusyId] = useState(null)
 
-  // Shown once after generate or reset-password
   const [oneTimeCredential, setOneTimeCredential] = useState(null)
   const [copied, setCopied] = useState(false)
 
@@ -47,25 +86,44 @@ export function OrganiserAccessSection() {
     return () => controller.abort()
   }, [loadData])
 
-  async function handleGenerate(e) {
+  async function handleCreate(e) {
     e.preventDefault()
     if (!communityId || !username.trim()) return
+
+    if (createMode === 'custom') {
+      if (createPassword.length < 12 || createPassword.length > 64) {
+        setError('Password must be between 12 and 64 characters.')
+        return
+      }
+      if (createPassword !== createConfirm) {
+        setError('Password and confirm password do not match.')
+        return
+      }
+    }
+
     setCreating(true)
     setError('')
     try {
-      const res = await adminApi.createOrganiser({
-        community_id: communityId,
-        username: username.trim(),
-      })
-      const payload = res?.data || res
-      setOneTimeCredential({
-        username: payload.account.username,
-        password: payload.generated_password,
-        action: 'created',
-      })
-      setCopied(false)
+      const payload = createMode === 'custom'
+        ? { community_id: communityId, username: username.trim(), password: createPassword }
+        : { community_id: communityId, username: username.trim() }
+
+      const res = await adminApi.createOrganiser(payload)
+      const data = res?.data || res
+      if (data.generated_password) {
+        setOneTimeCredential({
+          username: data.account.username,
+          password: data.generated_password,
+          action: 'created',
+        })
+        setCopied(false)
+      } else {
+        setOneTimeCredential(null)
+      }
       setUsername('')
-      toast.success(`Created organiser account "${payload.account.username}".`)
+      setCreatePassword('')
+      setCreateConfirm('')
+      toast.success(`Created organiser account "${data.account.username}".`)
       await loadData()
     } catch (err) {
       setError(err.message || 'Could not create organiser account.')
@@ -74,20 +132,50 @@ export function OrganiserAccessSection() {
     }
   }
 
-  async function handleResetPassword(acc) {
-    if (!window.confirm(`Reset password for "${acc.username}"? All existing sessions for this account will end immediately.`)) return
-    setBusyId(acc.id)
+  function openResetPanel(acc) {
+    setResetTarget(acc)
+    setResetMode('generate')
+    setResetPassword('')
+    setResetConfirm('')
+    setShowResetPw(false)
+    setError('')
+  }
+
+  async function handleConfirmReset(e) {
+    e.preventDefault()
+    if (!resetTarget) return
+
+    if (resetMode === 'custom') {
+      if (resetPassword.length < 12 || resetPassword.length > 64) {
+        setError('Password must be between 12 and 64 characters.')
+        return
+      }
+      if (resetPassword !== resetConfirm) {
+        setError('Password and confirm password do not match.')
+        return
+      }
+    }
+
+    setBusyId(resetTarget.id)
     setError('')
     try {
-      const res = await adminApi.resetOrganiserPassword(acc.id)
-      const payload = res?.data || res
-      setOneTimeCredential({
-        username: payload.account.username,
-        password: payload.generated_password,
-        action: 'reset',
-      })
-      setCopied(false)
-      toast.success(`Password reset for "${acc.username}".`)
+      const payload = resetMode === 'custom' ? { password: resetPassword } : undefined
+      const res = await adminApi.resetOrganiserPassword(resetTarget.id, payload)
+      const data = res?.data || res
+      if (data.generated_password) {
+        setOneTimeCredential({
+          username: data.account.username,
+          password: data.generated_password,
+          action: 'reset',
+        })
+        setCopied(false)
+      } else {
+        setOneTimeCredential(null)
+      }
+      setResetTarget(null)
+      setResetPassword('')
+      setResetConfirm('')
+      toast.success(`Password reset for "${data.account.username}". Existing sessions ended.`)
       await loadData()
     } catch (err) {
       setError(err.message || 'Could not reset password.')
@@ -130,7 +218,7 @@ export function OrganiserAccessSection() {
         <div>
           <h2 id="organiser-access-heading">Organiser Access</h2>
           <p>
-            Create read-only community organiser accounts. Passwords are generated on the server, shown once, and cannot be changed by organisers.
+            Create community organiser accounts. Generated passwords are shown once; custom passwords are never displayed again.
           </p>
         </div>
       </div>
@@ -164,43 +252,96 @@ export function OrganiserAccessSection() {
         </div>
       )}
 
-      <form className="organiser-create-form" onSubmit={handleGenerate}>
-        <label className="admin-field">
-          <span>Community</span>
-          <select
-            required
-            disabled={creating || loading}
-            value={communityId}
-            onChange={(e) => setCommunityId(e.target.value)}
+      <form className="organiser-create-panel" onSubmit={handleCreate}>
+        <div className="organiser-create-form">
+          <label className="admin-field">
+            <span>Community</span>
+            <select
+              required
+              disabled={creating || loading}
+              value={communityId}
+              onChange={(e) => setCommunityId(e.target.value)}
+            >
+              <option value="">Select community…</option>
+              {communities.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="admin-field">
+            <span>Username</span>
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={64}
+              pattern="[a-zA-Z0-9._-]+"
+              disabled={creating}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="e.g. reacthyderabad"
+            />
+          </label>
+          <button
+            type="submit"
+            className="admin-primary-button"
+            disabled={creating || !communityId || username.trim().length < 3}
           >
-            <option value="">Select community…</option>
-            {communities.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="admin-field">
-          <span>Username</span>
-          <input
-            type="text"
-            required
-            minLength={3}
-            maxLength={64}
-            pattern="[a-zA-Z0-9._-]+"
-            disabled={creating}
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="e.g. react-hyderabad"
-          />
-        </label>
-        <button
-          type="submit"
-          className="admin-primary-button"
-          disabled={creating || !communityId || username.trim().length < 3}
-        >
-          {creating ? <LoaderCircle className="spin" size={14} /> : <KeyRound size={14} />}
-          {creating ? 'Generating…' : 'Generate'}
-        </button>
+            {creating ? <LoaderCircle className="spin" size={14} /> : <KeyRound size={14} />}
+            {creating ? 'Creating…' : createMode === 'generate' ? 'Generate' : 'Create account'}
+          </button>
+        </div>
+
+        <div className="organiser-mode-row">
+          <div className="admin-filter-tabs" role="radiogroup" aria-label="Password mode">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={createMode === 'generate'}
+              className={`admin-filter-tab${createMode === 'generate' ? ' is-active' : ''}`}
+              onClick={() => setCreateMode('generate')}
+            >
+              Generate
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={createMode === 'custom'}
+              className={`admin-filter-tab${createMode === 'custom' ? ' is-active' : ''}`}
+              onClick={() => setCreateMode('custom')}
+            >
+              Set my own
+            </button>
+          </div>
+          {createMode === 'custom' && (
+            <span className="admin-muted" style={{ fontSize: 12 }}>
+              12–64 characters; spaces and passphrases allowed; cannot include username or community name.
+            </span>
+          )}
+        </div>
+
+        {createMode === 'custom' && (
+          <div className="organiser-pw-grid">
+            <PasswordField
+              label="Password"
+              value={createPassword}
+              onChange={(e) => setCreatePassword(e.target.value)}
+              show={showCreatePw}
+              onToggleShow={() => setShowCreatePw((s) => !s)}
+              disabled={creating}
+              placeholder="At least 12 characters"
+            />
+            <PasswordField
+              label="Confirm password"
+              value={createConfirm}
+              onChange={(e) => setCreateConfirm(e.target.value)}
+              show={showCreatePw}
+              onToggleShow={() => setShowCreatePw((s) => !s)}
+              disabled={creating}
+              placeholder="Re-enter password"
+            />
+          </div>
+        )}
       </form>
 
       {loading ? (
@@ -211,39 +352,105 @@ export function OrganiserAccessSection() {
         <div className="organiser-account-list">
           {accounts.map((acc) => {
             const isBusy = busyId === acc.id
+            const isResettingThis = resetTarget?.id === acc.id
             return (
-              <article key={acc.id} className="organiser-account-row">
-                <div className="organiser-account-info">
-                  <div className="organiser-account-title">
-                    <strong>{acc.username}</strong>
-                    <span className="venue-meta-chip">{acc.community_name}</span>
-                    <span className={`integration-status${acc.is_active ? ' is-ready' : ''}`}>
-                      {acc.is_active ? 'Active' : 'Disabled'}
-                    </span>
+              <article key={acc.id} className="organiser-account-row-wrap">
+                <div className="organiser-account-row">
+                  <div className="organiser-account-info">
+                    <div className="organiser-account-title">
+                      <strong>{acc.username}</strong>
+                      <span className="venue-meta-chip">{acc.community_name}</span>
+                      <span className={`integration-status${acc.is_active ? ' is-ready' : ''}`}>
+                        {acc.is_active ? 'Active' : 'Disabled'}
+                      </span>
+                    </div>
+                    <small>
+                      Last login: {acc.last_login_at ? new Date(acc.last_login_at).toLocaleString() : 'Never'}
+                    </small>
                   </div>
-                  <small>
-                    Last login: {acc.last_login_at ? new Date(acc.last_login_at).toLocaleString() : 'Never'}
-                  </small>
+                  <div className="organiser-account-actions">
+                    <button
+                      type="button"
+                      className="admin-secondary-button"
+                      disabled={isBusy}
+                      onClick={() => (isResettingThis ? setResetTarget(null) : openResetPanel(acc))}
+                    >
+                      <RefreshCw size={13} /> {isResettingThis ? 'Cancel reset' : 'Reset password'}
+                    </button>
+                    <button
+                      type="button"
+                      className="admin-secondary-button"
+                      disabled={isBusy}
+                      onClick={() => handleToggleStatus(acc)}
+                    >
+                      {acc.is_active ? <UserX size={13} /> : <UserCheck size={13} />}
+                      {acc.is_active ? 'Disable' : 'Enable'}
+                    </button>
+                  </div>
                 </div>
-                <div className="organiser-account-actions">
-                  <button
-                    type="button"
-                    className="admin-secondary-button"
-                    disabled={isBusy}
-                    onClick={() => handleResetPassword(acc)}
-                  >
-                    <RefreshCw size={13} /> Reset password
-                  </button>
-                  <button
-                    type="button"
-                    className="admin-secondary-button"
-                    disabled={isBusy}
-                    onClick={() => handleToggleStatus(acc)}
-                  >
-                    {acc.is_active ? <UserX size={13} /> : <UserCheck size={13} />}
-                    {acc.is_active ? 'Disable' : 'Enable'}
-                  </button>
-                </div>
+
+                {isResettingThis && (
+                  <form className="organiser-reset-panel" onSubmit={handleConfirmReset}>
+                    <div className="organiser-mode-row">
+                      <div className="admin-filter-tabs" role="radiogroup" aria-label={`Reset password mode for ${acc.username}`}>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={resetMode === 'generate'}
+                          className={`admin-filter-tab${resetMode === 'generate' ? ' is-active' : ''}`}
+                          onClick={() => setResetMode('generate')}
+                        >
+                          Generate
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={resetMode === 'custom'}
+                          className={`admin-filter-tab${resetMode === 'custom' ? ' is-active' : ''}`}
+                          onClick={() => setResetMode('custom')}
+                        >
+                          Set my own
+                        </button>
+                      </div>
+                      <span className="admin-muted" style={{ fontSize: 12 }}>
+                        All active sessions for {acc.username} will end immediately.
+                      </span>
+                    </div>
+
+                    {resetMode === 'custom' && (
+                      <div className="organiser-pw-grid">
+                        <PasswordField
+                          label="New password"
+                          value={resetPassword}
+                          onChange={(e) => setResetPassword(e.target.value)}
+                          show={showResetPw}
+                          onToggleShow={() => setShowResetPw((s) => !s)}
+                          disabled={isBusy}
+                          placeholder="At least 12 characters"
+                        />
+                        <PasswordField
+                          label="Confirm new password"
+                          value={resetConfirm}
+                          onChange={(e) => setResetConfirm(e.target.value)}
+                          show={showResetPw}
+                          onToggleShow={() => setShowResetPw((s) => !s)}
+                          disabled={isBusy}
+                          placeholder="Re-enter new password"
+                        />
+                      </div>
+                    )}
+
+                    <div className="organiser-reset-actions">
+                      <button type="button" className="admin-secondary-button" disabled={isBusy} onClick={() => setResetTarget(null)}>
+                        Cancel
+                      </button>
+                      <button type="submit" className="admin-primary-button" disabled={isBusy}>
+                        {isBusy && <LoaderCircle className="spin" size={14} />}
+                        {isBusy ? 'Resetting…' : 'Confirm reset'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </article>
             )
           })}

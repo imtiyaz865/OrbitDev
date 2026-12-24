@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
-import { LoaderCircle, Lock } from 'lucide-react'
+import { Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useSeo } from '../../seo/useSeo.js'
 import { organiserApi } from '../../services/organiserApi.js'
-import '../../styles/admin.css'
+import '../../styles/organiser.css'
 
 export function OrganiserLoginPage() {
-  useSeo({ title: 'Organiser Sign In · The Orbit', robots: 'noindex, nofollow' })
+  useSeo({ title: 'Organiser sign in', robots: 'noindex, nofollow' })
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
@@ -50,42 +51,54 @@ export function OrganiserLoginPage() {
   }
 
   return (
-    <main className="admin-login-page">
-      <section className="admin-login-card">
-        <div className="admin-login-head">
-          <span className="admin-eyebrow">COMMUNITY ORGANISER</span>
-          <h1>Sign in to The Orbit</h1>
-          <p>Read-only workspace for community analytics, venues, upcoming events, and past sponsors.</p>
+    <main className="org-login-shell">
+      <section className="org-login-card" aria-labelledby="org-login-title">
+        <div className="org-login-head">
+          <h1 id="org-login-title">Organiser sign in</h1>
+          <p>Sign in with the credentials provided for your community.</p>
         </div>
 
-        {error && <div className="admin-alert" role="alert">{error}</div>}
+        {error && <div className="org-alert" role="alert">{error}</div>}
 
-        <form className="admin-login-form" onSubmit={handleSubmit}>
-          <label className="admin-field">
+        <form className="org-login-form" onSubmit={handleSubmit}>
+          <label className="org-field">
             <span>Username</span>
             <input
               type="text"
+              className="org-input"
               autoComplete="username"
               required
               disabled={submitting}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. reacthyderabad"
+              placeholder="Enter username"
             />
           </label>
-          <label className="admin-field">
+          <label className="org-field">
             <span>Password</span>
-            <input
-              type="password"
-              autoComplete="current-password"
-              required
-              disabled={submitting}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+            <div className="org-password-wrap">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className="org-input"
+                autoComplete="current-password"
+                required
+                disabled={submitting}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="org-password-toggle"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </label>
-          <button type="submit" className="admin-primary-button" disabled={submitting}>
-            {submitting ? <LoaderCircle className="spin" size={15} /> : <Lock size={15} />}
+          <button type="submit" className="org-btn org-btn-primary" disabled={submitting}>
+            {submitting && <LoaderCircle className="org-spin" size={15} />}
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>

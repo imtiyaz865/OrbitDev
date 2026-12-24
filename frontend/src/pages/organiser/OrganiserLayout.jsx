@@ -1,35 +1,57 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  ArrowUpRight,
   Building2,
   CalendarDays,
   LayoutDashboard,
   LogOut,
   MapPin,
+  Menu,
   Moon,
   RefreshCw,
   Sun,
+  X,
 } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTheme } from '../../hooks/ThemeContext.jsx'
 import { useSeo } from '../../seo/useSeo.js'
 import { organiserApi } from '../../services/organiserApi.js'
+import { getInitials } from '../../utils/organiserFormat.js'
 import '../../styles/organiser.css'
 
 const NAV_ITEMS = [
-  { to: '/organiser/dashboard', label: 'Dashboard', shortLabel: 'Home', icon: LayoutDashboard },
-  { to: '/organiser/venues', label: 'Venues', shortLabel: 'Venues', icon: MapPin },
-  { to: '/organiser/events', label: 'Upcoming events', shortLabel: 'Events', icon: CalendarDays },
-  { to: '/organiser/sponsors', label: 'Past sponsors', shortLabel: 'Sponsors', icon: Building2 },
+  { to: '/organiser/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/organiser/venues', label: 'Venues', icon: MapPin },
+  { to: '/organiser/events', label: 'Upcoming events', icon: CalendarDays },
+  { to: '/organiser/sponsors', label: 'Past sponsors', icon: Building2 },
 ]
 
+function CommunityMark({ name, logoUrl }) {
+  const [failed, setFailed] = useState(false)
+  if (logoUrl && !failed) {
+    return (
+      <img
+        src={logoUrl}
+        alt={`${name || 'Community'} logo`}
+        className="org-community-logo"
+        onError={() => setFailed(true)}
+      />
+    )
+  }
+  return (
+    <span className="org-community-initials" aria-hidden="true">
+      {getInitials(name)}
+    </span>
+  )
+}
+
 export function OrganiserLayout() {
-  useSeo({ title: 'Organiser · The Orbit', robots: 'noindex, nofollow' })
+  useSeo({ title: 'Organiser · Community Workspace', robots: 'noindex, nofollow' })
   const navigate = useNavigate()
   const location = useLocation()
   const { theme, toggleTheme } = useTheme()
   const [organiser, setOrganiser] = useState(undefined)
   const [loadError, setLoadError] = useState('')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const checkSession = useCallback(async (signal) => {
     setOrganiser(undefined)
@@ -55,6 +77,10 @@ export function OrganiserLayout() {
     checkSession(controller.signal)
     return () => controller.abort()
   }, [checkSession])
+
+  useEffect(() => {
+    setMobileMenuOpen(false)
+  }, [location.pathname])
 
   useEffect(() => {
     const onExpired = () => {
@@ -108,20 +134,14 @@ export function OrganiserLayout() {
     )
   }
 
+  const communityName = organiser.community_name || 'Community'
+
   return (
     <div className="org-shell">
       <aside className="org-sidebar" aria-label="Organiser navigation">
-        <NavLink to="/" className="org-brand" aria-label="The Orbit public website">
-          <span className="org-mark" aria-hidden="true">
-            <img className="org-mark-light" src="/brand/orbit-mark-light.png" alt="" />
-            <img className="org-mark-dark" src="/brand/orbit-mark-dark.png" alt="" />
-          </span>
-          <span>The Orbit</span>
-          <span className="org-role-tag">ORGANISER</span>
-        </NavLink>
-
-        <div className="org-community-label" title={organiser.community_name || 'Community'}>
-          {organiser.community_name || 'Community'}
+        <div className="org-community-brand">
+          <CommunityMark name={communityName} logoUrl={organiser.community_logo_url} />
+          <span className="org-community-name" title={communityName}>{communityName}</span>
         </div>
 
         <nav className="org-nav">
@@ -134,15 +154,8 @@ export function OrganiserLayout() {
         </nav>
 
         <div className="org-sidebar-footer">
-          <a className="org-footer-link" href="/" target="_blank" rel="noreferrer">
-            <ArrowUpRight size={15} aria-hidden="true" />
-            <span>Public website</span>
-          </a>
           <div className="org-account-card">
-            <div className="org-account-meta">
-              <strong>{organiser.username}</strong>
-              <small>Read-only</small>
-            </div>
+            <span className="org-account-name" title={organiser.username}>{organiser.username}</span>
             <div className="org-account-btns">
               <button
                 type="button"
@@ -169,45 +182,59 @@ export function OrganiserLayout() {
 
       <div className="org-main">
         <header className="org-mobile-topbar">
-          <div className="org-mobile-topbar-left">
-            <span className="org-mark" aria-hidden="true">
-              <img className="org-mark-light" src="/brand/orbit-mark-light.png" alt="" />
-              <img className="org-mark-dark" src="/brand/orbit-mark-dark.png" alt="" />
-            </span>
-            <span className="org-mobile-community">{organiser.community_name || 'The Orbit'}</span>
+          <div className="org-mobile-brand">
+            <CommunityMark name={communityName} logoUrl={organiser.community_logo_url} />
+            <span className="org-community-name">{communityName}</span>
           </div>
-          <div className="org-mobile-topbar-right">
-            <button
-              type="button"
-              className="org-icon-btn"
-              onClick={toggleTheme}
-              aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
-            >
-              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
-            </button>
-            <button
-              type="button"
-              className="org-icon-btn"
-              onClick={signOut}
-              aria-label="Sign out"
-            >
-              <LogOut size={16} />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="org-icon-btn"
+            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="org-mobile-menu"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+          >
+            {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
         </header>
+
+        {mobileMenuOpen && (
+          <div id="org-mobile-menu" className="org-mobile-drawer">
+            <nav className="org-nav" aria-label="Mobile navigation">
+              {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+                <NavLink key={to} to={to}>
+                  <Icon size={16} aria-hidden="true" />
+                  <span>{label}</span>
+                </NavLink>
+              ))}
+            </nav>
+            <div className="org-account-card">
+              <span className="org-account-name">{organiser.username}</span>
+              <div className="org-account-btns">
+                <button
+                  type="button"
+                  className="org-icon-btn"
+                  onClick={toggleTheme}
+                  aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
+                >
+                  {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+                </button>
+                <button
+                  type="button"
+                  className="org-icon-btn"
+                  onClick={signOut}
+                  aria-label="Sign out"
+                >
+                  <LogOut size={15} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <main className="org-content">
           <Outlet context={{ organiser }} />
         </main>
-
-        <nav className="org-mobile-bottomnav" aria-label="Mobile navigation">
-          {NAV_ITEMS.map(({ to, shortLabel, icon: Icon }) => (
-            <NavLink key={to} to={to}>
-              <Icon size={17} aria-hidden="true" />
-              <span>{shortLabel}</span>
-            </NavLink>
-          ))}
-        </nav>
       </div>
     </div>
   )

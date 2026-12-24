@@ -174,7 +174,7 @@ organiserRouter.post('/logout', (_request, response) => {
 organiserRouter.get('/me', asyncHandler(requireOrganiser), asyncHandler(async (request, response) => {
   const { data: community, error } = await getSupabase()
     .from('communities')
-    .select('id,name,slug')
+    .select('id,name,slug,logo_url')
     .eq('id', request.organiser.community_id)
     .maybeSingle()
   if (error) throw error
@@ -186,6 +186,7 @@ organiserRouter.get('/me', asyncHandler(requireOrganiser), asyncHandler(async (r
       community_id: request.organiser.community_id,
       community_name: community?.name || null,
       community_slug: community?.slug || null,
+      community_logo_url: community?.logo_url || null,
     },
   })
 }))
@@ -216,8 +217,8 @@ organiserRouter.get('/venues', asyncHandler(requireOrganiser), asyncHandler(asyn
   })
 }))
 
-organiserRouter.get('/events', asyncHandler(requireOrganiser), asyncHandler(async (_request, response) => {
-  const data = await listOrganiserUpcomingEvents(getSupabase())
+organiserRouter.get('/events', asyncHandler(requireOrganiser), asyncHandler(async (request, response) => {
+  const data = await listOrganiserUpcomingEvents(getSupabase(), request.organiser.community_id)
   return response.json({ data })
 }))
 

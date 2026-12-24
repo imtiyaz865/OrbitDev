@@ -315,3 +315,95 @@ test('create -> reset -> login succeeds immediately with real scrypt hashing and
   assert.equal(loginBody.data.username, 'reacthyderabad')
   assert.equal(loginBody.data.community_id, communityId)
 })
+
+test('custom password rules reject weak, short, long, username, and community-name passwords', async () => {
+  const cases = [
+    { password: 'too short', expected: /at least 12/i },
+    { password: `${'x'.repeat(65)}`, expected: /64 characters/i },
+    { password: 'password123456', expected: /common or predictable/i },
+    { password: 'aaaaaaaaaaaa', expected: /common or predictable/i },
+    { password: '123456789012', expected: /common or predictable/i },
+    { password: 'hello reacthyd-custom 2026', expected: /username/i },
+    { password: 'React Hyderabad 2026!', expected: /community name/i },
+  ]
+
+  for (const { password, expected } of cases) {
+    const res = await fetch(`${baseUrl}/api/admin/organisers`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer owner-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        community_id: communityId,
+        username: 'reacthyd-custom',
+        password,
+      }),
+    })
+    assert.equal(res.status, 400, `Expected 400 for password "${password}"`)
+    const body = await res.json()
+    assert.match(body.error.message, expected)
+  }
+})
+
+test('custom passphrase with spaces (including leading/trailing) works on create & reset and ends old sessions', async () => {
+  const customPass1 = '  blue monsoon coffee table  '
+  const createRes = await fetch(`${baseUrl}/api/admin/organisers`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer owner-token',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      community_id: communityId,
+      username: 'hyd-passphrase',
+      password: customPass1,
+    }),
+  })
+  assert.equal(createRes.status, 201)
+  const createBody = (await createRes.json()).data
+  assert.equal(createBody.generated_password, undefined)
+  assert.equal(createBody.account.password_hash, undefined)
+
+  // Trimmed version must fail; exact passphrase with spaces must succeed
+  const trimmedLogin = await fetch(`${baseUrl}/api/organiser/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+    body: JSON.stringify({ username: 'hyd-passphrase', password: customPass1.trim() }),
+  })
+  assert.equal(trimmedLogin.status, 401)
+
+  const login1 = await fetch(`${baseUrl}/api/organiser/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+    body: JSON.stringify({ username: 'hyd-passphrase', password: customPass1 }),
+  })
+  assert.equal(login1.status, 200)
+  const cookie1 = extractSessionCookie(login1)
+
+  // Reset to a new custom passphrase
+  const customPass2 = 'mango tree rainstorms forever'
+  const resetRes = await fetch(`${baseUrl}/api/admin/organisers/${createBody.account.id}/reset-password`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer owner-token',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ password: customPass2 }),
+  })
+  assert.equal(resetRes.status, 200)
+  const resetBody = (await resetRes.json()).data
+  assert.equal(resetBody.generated_password, undefined)
+
+  // Old session must end immediately
+  const oldMe = await fetch(`${baseUrl}/api/organiser/me`, { headers: { Cookie: cookie1 } })
+  assert.equal(oldMe.status, 401)
+
+  // New passphrase logs in
+  const login2 = await fetch(`${baseUrl}/api/organiser/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+    body: JSON.stringify({ username: 'hyd-passphrase', password: customPass2 }),
+  })
+  assert.equal(login2.status, 200)
+})
