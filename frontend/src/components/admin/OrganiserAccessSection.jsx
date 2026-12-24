@@ -253,7 +253,7 @@ export function OrganiserAccessSection() {
       )}
 
       <form className="organiser-create-panel" onSubmit={handleCreate}>
-        <div className="organiser-create-form">
+        <div className="organiser-create-form" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <label className="admin-field">
             <span>Community</span>
             <select
@@ -282,66 +282,72 @@ export function OrganiserAccessSection() {
               placeholder="e.g. reacthyderabad"
             />
           </label>
+        </div>
+
+        <div className="organiser-password-block">
+          <span className="organiser-field-label">Password</span>
+          <div className="organiser-mode-row">
+            <div className="organiser-segmented" role="radiogroup" aria-label="Password">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={createMode === 'generate'}
+                className={`organiser-segmented-btn${createMode === 'generate' ? ' is-active' : ''}`}
+                onClick={() => setCreateMode('generate')}
+              >
+                Generate
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={createMode === 'custom'}
+                className={`organiser-segmented-btn${createMode === 'custom' ? ' is-active' : ''}`}
+                onClick={() => setCreateMode('custom')}
+              >
+                Set my own
+              </button>
+            </div>
+            {createMode === 'custom' && (
+              <span className="admin-muted" style={{ fontSize: 12 }}>
+                12–64 characters; spaces and passphrases allowed; cannot include username or community name.
+              </span>
+            )}
+          </div>
+
+          {createMode === 'custom' && (
+            <div className="organiser-pw-grid">
+              <PasswordField
+                label="Password"
+                value={createPassword}
+                onChange={(e) => setCreatePassword(e.target.value)}
+                show={showCreatePw}
+                onToggleShow={() => setShowCreatePw((s) => !s)}
+                disabled={creating}
+                placeholder="At least 12 characters"
+              />
+              <PasswordField
+                label="Confirm password"
+                value={createConfirm}
+                onChange={(e) => setCreateConfirm(e.target.value)}
+                show={showCreatePw}
+                onToggleShow={() => setShowCreatePw((s) => !s)}
+                disabled={creating}
+                placeholder="Re-enter password"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="organiser-create-actions">
           <button
             type="submit"
             className="admin-primary-button"
             disabled={creating || !communityId || username.trim().length < 3}
           >
             {creating ? <LoaderCircle className="spin" size={14} /> : <KeyRound size={14} />}
-            {creating ? 'Creating…' : createMode === 'generate' ? 'Generate' : 'Create account'}
+            {creating ? 'Creating…' : 'Create account'}
           </button>
         </div>
-
-        <div className="organiser-mode-row">
-          <div className="admin-filter-tabs" role="radiogroup" aria-label="Password mode">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={createMode === 'generate'}
-              className={`admin-filter-tab${createMode === 'generate' ? ' is-active' : ''}`}
-              onClick={() => setCreateMode('generate')}
-            >
-              Generate
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={createMode === 'custom'}
-              className={`admin-filter-tab${createMode === 'custom' ? ' is-active' : ''}`}
-              onClick={() => setCreateMode('custom')}
-            >
-              Set my own
-            </button>
-          </div>
-          {createMode === 'custom' && (
-            <span className="admin-muted" style={{ fontSize: 12 }}>
-              12–64 characters; spaces and passphrases allowed; cannot include username or community name.
-            </span>
-          )}
-        </div>
-
-        {createMode === 'custom' && (
-          <div className="organiser-pw-grid">
-            <PasswordField
-              label="Password"
-              value={createPassword}
-              onChange={(e) => setCreatePassword(e.target.value)}
-              show={showCreatePw}
-              onToggleShow={() => setShowCreatePw((s) => !s)}
-              disabled={creating}
-              placeholder="At least 12 characters"
-            />
-            <PasswordField
-              label="Confirm password"
-              value={createConfirm}
-              onChange={(e) => setCreateConfirm(e.target.value)}
-              show={showCreatePw}
-              onToggleShow={() => setShowCreatePw((s) => !s)}
-              disabled={creating}
-              placeholder="Re-enter password"
-            />
-          </div>
-        )}
       </form>
 
       {loading ? (
@@ -392,12 +398,12 @@ export function OrganiserAccessSection() {
                 {isResettingThis && (
                   <form className="organiser-reset-panel" onSubmit={handleConfirmReset}>
                     <div className="organiser-mode-row">
-                      <div className="admin-filter-tabs" role="radiogroup" aria-label={`Reset password mode for ${acc.username}`}>
+                      <div className="organiser-segmented" role="radiogroup" aria-label={`Reset password mode for ${acc.username}`}>
                         <button
                           type="button"
                           role="radio"
                           aria-checked={resetMode === 'generate'}
-                          className={`admin-filter-tab${resetMode === 'generate' ? ' is-active' : ''}`}
+                          className={`organiser-segmented-btn${resetMode === 'generate' ? ' is-active' : ''}`}
                           onClick={() => setResetMode('generate')}
                         >
                           Generate
@@ -406,7 +412,7 @@ export function OrganiserAccessSection() {
                           type="button"
                           role="radio"
                           aria-checked={resetMode === 'custom'}
-                          className={`admin-filter-tab${resetMode === 'custom' ? ' is-active' : ''}`}
+                          className={`organiser-segmented-btn${resetMode === 'custom' ? ' is-active' : ''}`}
                           onClick={() => setResetMode('custom')}
                         >
                           Set my own
