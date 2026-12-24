@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { ExternalLink, LoaderCircle, MapPin, Pencil, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import {
-  getAmenityLabel,
   getCostTypeLabel,
   getVenueTypeLabel,
 } from '../../config/venueOptions.js'
@@ -29,7 +28,6 @@ export function VenueDetailsModal({
   const totalCount = Number(venue.event_count ?? events.length ?? 0)
   const upcomingCount = Number(venue.upcoming_count ?? 0)
   const pastCount = Math.max(0, totalCount - upcomingCount)
-  const amenitiesList = Array.isArray(venue.amenities) ? venue.amenities : []
 
   return (
     <div
@@ -67,12 +65,6 @@ export function VenueDetailsModal({
             <span className="venue-details-label">Venue Information</span>
             <div className="venue-details-info-grid">
               <div className="venue-details-info-item">
-                <small>Area</small>
-                <span className={!venue.area ? 'venue-not-specified' : undefined}>
-                  {venue.area || 'Not specified'}
-                </span>
-              </div>
-              <div className="venue-details-info-item">
                 <small>Capacity</small>
                 <span className={venue.capacity == null ? 'venue-not-specified' : undefined}>
                   {venue.capacity != null ? `${venue.capacity} people` : 'Not specified'}
@@ -90,27 +82,15 @@ export function VenueDetailsModal({
                   {getCostTypeLabel(venue.cost_type)}
                 </span>
               </div>
-              <div className="venue-details-info-item venue-details-info-full">
-                <small>Amenities</small>
-                {amenitiesList.length > 0 ? (
-                  <div className="venue-details-amenities">
-                    {amenitiesList.map((item) => (
-                      <span key={item} className="venue-meta-chip">{getAmenityLabel(item)}</span>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="venue-not-specified">Not specified</span>
-                )}
-              </div>
               <div className="venue-details-info-item">
+                <small>City</small>
+                <span>{venue.city || 'Hyderabad'}</span>
+              </div>
+              <div className="venue-details-info-item venue-details-info-full">
                 <small>Address</small>
                 <span className={!venue.address ? 'venue-not-specified' : undefined}>
                   {venue.address || 'Not specified'}
                 </span>
-              </div>
-              <div className="venue-details-info-item">
-                <small>City</small>
-                <span>{venue.city || 'Hyderabad'}</span>
               </div>
               {venue.maps_url && (
                 <div className="venue-details-info-item venue-details-info-full">

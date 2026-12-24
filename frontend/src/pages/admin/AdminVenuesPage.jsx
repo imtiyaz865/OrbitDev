@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Check,
   ChevronRight,
@@ -20,12 +20,9 @@ import { VenueDetailsModal } from '../../components/admin/VenueDetailsModal.jsx'
 import { VenueFormModal } from '../../components/admin/VenueFormModal.jsx'
 import { VenueMatchModal } from '../../components/admin/VenueMatchModal.jsx'
 import {
-  AMENITY_OPTIONS,
   CAPACITY_RANGE_OPTIONS,
-  COMMON_HYDERABAD_AREAS,
   COST_TYPE_OPTIONS,
   VENUE_TYPE_OPTIONS,
-  getAmenityLabel,
   getCostTypeLabel,
   getVenueTypeLabel,
 } from '../../config/venueOptions.js'
@@ -52,12 +49,6 @@ function parseSortOption(option) {
   }
 }
 
-function parseAmenitiesParam(raw) {
-  if (!raw) return []
-  const allowed = new Set(AMENITY_OPTIONS.map((item) => item.value))
-  return [...new Set(raw.split(',').map((s) => s.trim()).filter((s) => allowed.has(s)))]
-}
-
 function findCapacityRangeValue(minStr, maxStr) {
   const match = CAPACITY_RANGE_OPTIONS.find(
     (opt) => opt.value !== '' && opt.min === String(minStr || '') && opt.max === String(maxStr || ''),
@@ -66,28 +57,18 @@ function findCapacityRangeValue(minStr, maxStr) {
 }
 
 function isVenueMissingDetails(venue) {
-  return !venue.area
-    || venue.capacity === null
+  return venue.capacity === null
     || venue.capacity === undefined
     || !venue.venue_type
     || !venue.cost_type
-    || !Array.isArray(venue.amenities)
-    || venue.amenities.length === 0
 }
 
-function VenueQuickFillForm({ venue, areaSuggestions, onCancel, onSaved }) {
-  const datalistId = useId()
-  const [area, setArea] = useState(venue.area || '')
+function VenueQuickFillForm({ venue, onCancel, onSaved }) {
   const [capacity, setCapacity] = useState(venue.capacity != null ? String(venue.capacity) : '')
   const [venueType, setVenueType] = useState(venue.venue_type || '')
   const [costType, setCostType] = useState(venue.cost_type || '')
-  const [amenities, setAmenities] = useState(Array.isArray(venue.amenities) ? venue.amenities : [])
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
-
-  function toggleAmenity(val) {
-    setAmenities((prev) => (prev.includes(val) ? prev.filter((item) => item !== val) : [...prev, val]))
-  }
 
   async function handleSave(e) {
     e.preventDefault()
@@ -105,11 +86,9 @@ function VenueQuickFillForm({ venue, areaSuggestions, onCancel, onSaved }) {
     setSaving(true)
     try {
       const res = await adminApi.updateVenue(venue.id, {
-        area: area.trim() || null,
         capacity: parsedCapacity,
         venue_type: venueType || null,
         cost_type: costType || null,
-        amenities: amenities.length > 0 ? amenities : null,
       })
       const updated = res?.data || res
       toast.success(`Updated details for "${venue.name}".`)
@@ -125,20 +104,6 @@ function VenueQuickFillForm({ venue, areaSuggestions, onCancel, onSaved }) {
     <form className="venue-quick-edit" onSubmit={handleSave} onClick={(e) => e.stopPropagation()}>
       {formError && <div className="admin-alert" role="alert">{formError}</div>}
       <div className="venue-quick-edit-grid">
-        <label className="venue-quick-field">
-          <span>Area</span>
-          <input
-            type="text"
-            list={datalistId}
-            disabled={saving}
-            value={area}
-            onChange={(e) => setArea(e.target.value)}
-            placeholder="e.g. HITEC City"
-          />
-          <datalist id={datalistId}>
-            {areaSuggestions.map((item) => <option key={item} value={item} />)}
-          </datalist>
-        </label>
         <label className="venue-quick-field">
           <span>Capacity</span>
           <input
@@ -171,23 +136,6 @@ function VenueQuickFillForm({ venue, areaSuggestions, onCancel, onSaved }) {
         </label>
       </div>
       <div className="venue-quick-edit-bottom">
-        <div className="venue-amenity-pills" role="group" aria-label={`Amenities for ${venue.name}`}>
-          {AMENITY_OPTIONS.map((opt) => {
-            const active = amenities.includes(opt.value)
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                disabled={saving}
-                aria-pressed={active}
-                className={`venue-amenity-pill${active ? ' is-selected' : ''}`}
-                onClick={() => toggleAmenity(opt.value)}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
         <div className="venue-quick-edit-actions">
           <button type="button" className="admin-secondary-button" onClick={onCancel} disabled={saving}>
             Cancel
@@ -209,19 +157,17 @@ export function AdminVenuesPage() {
   const [allVenues, setAllVenues] = useState([])
   const [unmatched, setUnmatched] = useState([])
   const [pagination, setPagination] = useState({ page: 1, page_size: 20, total: 0, total_pages: 1 })
-  const [facets, setFacets] = useState({ areas: [], incomplete_count: 0 })
+  const [facets, setFacets] = useState({ incomplete_count: 0 })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const initialSearch = searchParams.get('search') || ''
   const [searchInput, setSearchInput] = useState(initialSearch)
   const [search, setSearch] = useState(initialSearch)
-  const [area, setArea] = useState(() => searchParams.get('area') || '')
   const [capacityMin, setCapacityMin] = useState(() => searchParams.get('capacity_min') || '')
   const [capacityMax, setCapacityMax] = useState(() => searchParams.get('capacity_max') || '')
   const [venueType, setVenueType] = useState(() => searchParams.get('venue_type') || '')
   const [costType, setCostType] = useState(() => searchParams.get('cost_type') || '')
-  const [amenities, setAmenities] = useState(() => parseAmenitiesParam(searchParams.get('amenities')))
   const [incompleteOnly, setIncompleteOnly] = useState(() => searchParams.get('incomplete') === 'true')
   const [sortOption, setSortOption] = useState(() => (
     VALID_SORT_OPTIONS.has(searchParams.get('sort')) ? searchParams.get('sort') : 'name_asc'
@@ -256,12 +202,10 @@ export function AdminVenuesPage() {
     const next = new URLSearchParams()
     if (tab !== 'all') next.set('tab', tab)
     if (search) next.set('search', search)
-    if (area) next.set('area', area)
     if (capacityMin !== '') next.set('capacity_min', capacityMin)
     if (capacityMax !== '') next.set('capacity_max', capacityMax)
     if (venueType) next.set('venue_type', venueType)
     if (costType) next.set('cost_type', costType)
-    if (amenities.length > 0) next.set('amenities', amenities.join(','))
     if (incompleteOnly) next.set('incomplete', 'true')
     if (sortOption !== 'name_asc') next.set('sort', sortOption)
     if (page > 1) next.set('page', String(page))
@@ -271,12 +215,10 @@ export function AdminVenuesPage() {
   }, [
     tab,
     search,
-    area,
     capacityMin,
     capacityMax,
     venueType,
     costType,
-    amenities,
     incompleteOnly,
     sortOption,
     page,
@@ -286,37 +228,19 @@ export function AdminVenuesPage() {
 
   const hasActiveFilters = Boolean(
     search
-    || area
     || capacityMin !== ''
     || capacityMax !== ''
     || venueType
     || costType
-    || amenities.length > 0
     || incompleteOnly,
   )
 
   const activeFilterCount = [
-    Boolean(area),
     capacityMin !== '' || capacityMax !== '',
     Boolean(venueType),
     Boolean(costType),
-    amenities.length > 0,
     incompleteOnly,
   ].filter(Boolean).length
-
-  const areaSuggestions = useMemo(() => {
-    const seen = new Set()
-    const merged = []
-    for (const raw of [...(facets.areas || []), ...COMMON_HYDERABAD_AREAS]) {
-      const trimmed = String(raw || '').trim()
-      if (!trimmed) continue
-      const key = trimmed.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      merged.push(trimmed)
-    }
-    return merged.sort((a, b) => a.localeCompare(b))
-  }, [facets.areas])
 
   const loadAllVenues = useCallback(async (signal) => {
     try {
@@ -337,12 +261,10 @@ export function AdminVenuesPage() {
           sort,
           order,
           search,
-          area,
           capacity_min: capacityMin,
           capacity_max: capacityMax,
           venue_type: venueType,
           cost_type: costType,
-          amenities,
           incomplete: incompleteOnly ? 'true' : '',
           page,
           page_size: pageSize,
@@ -360,7 +282,7 @@ export function AdminVenuesPage() {
         total: vList.length,
         total_pages: 1,
       })
-      setFacets(venuesRes?.facets || { areas: [], incomplete_count: 0 })
+      setFacets(venuesRes?.facets || { incomplete_count: 0 })
       setError('')
 
       const editParam = searchParams.get('edit')
@@ -382,12 +304,10 @@ export function AdminVenuesPage() {
   }, [
     sortOption,
     search,
-    area,
     capacityMin,
     capacityMax,
     venueType,
     costType,
-    amenities,
     incompleteOnly,
     page,
     pageSize,
@@ -410,12 +330,10 @@ export function AdminVenuesPage() {
   function clearFilters() {
     setSearchInput('')
     setSearch('')
-    setArea('')
     setCapacityMin('')
     setCapacityMax('')
     setVenueType('')
     setCostType('')
-    setAmenities([])
     setIncompleteOnly(false)
     setPage(1)
   }
@@ -424,13 +342,6 @@ export function AdminVenuesPage() {
     const found = CAPACITY_RANGE_OPTIONS.find((opt) => opt.value === presetValue)
     setCapacityMin(found ? found.min : '')
     setCapacityMax(found ? found.max : '')
-    setPage(1)
-  }
-
-  function toggleAmenityFilter(value) {
-    setAmenities((prev) => (
-      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]
-    ))
     setPage(1)
   }
 
@@ -516,22 +427,10 @@ export function AdminVenuesPage() {
   const currentPage = Math.min(page, totalPages)
   const startIndex = totalVenues === 0 ? 0 : (currentPage - 1) * pageSize
 
-  const areaDropdownOptions = useMemo(() => {
-    const list = [...(facets.areas || [])]
-    if (area && !list.some((a) => a.toLowerCase() === area.toLowerCase())) {
-      list.unshift(area)
-    }
-    return list
-  }, [facets.areas, area])
-
   function renderVenueMetaLine(v) {
     const missing = isVenueMissingDetails(v)
     return (
       <div className="venue-meta-row">
-        <span className={!v.area ? 'venue-not-specified' : undefined}>
-          Area: {v.area || 'Not specified'}
-        </span>
-        <span aria-hidden="true">·</span>
         <span className={v.capacity == null ? 'venue-not-specified' : undefined}>
           Capacity: {v.capacity != null ? v.capacity : 'Not specified'}
         </span>
@@ -542,10 +441,6 @@ export function AdminVenuesPage() {
         <span aria-hidden="true">·</span>
         <span className={!v.cost_type ? 'venue-not-specified' : undefined}>
           Cost: {getCostTypeLabel(v.cost_type)}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span className={!v.amenities?.length ? 'venue-not-specified' : undefined}>
-          Amenities: {v.amenities?.length ? v.amenities.map(getAmenityLabel).join(', ') : 'Not specified'}
         </span>
         {missing && <span className="venue-incomplete-badge">Needs details</span>}
       </div>
@@ -558,7 +453,7 @@ export function AdminVenuesPage() {
         <div>
           <span className="admin-eyebrow">DIRECTORY</span>
           <h1>Venues</h1>
-          <p>Canonical Hyderabad venues, facility details, aliases, and event matching.</p>
+          <p>Canonical Hyderabad venues, capacity, type, cost, aliases, and event matching.</p>
         </div>
         <button
           type="button"
@@ -597,7 +492,7 @@ export function AdminVenuesPage() {
               <Search size={16} />
               <input
                 type="search"
-                placeholder="Search venues, areas, or aliases…"
+                placeholder="Search venues, addresses, or aliases…"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
               />
@@ -630,20 +525,6 @@ export function AdminVenuesPage() {
             <span className="venue-filter-label">
               <Filter size={14} /> Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </span>
-            <select
-              className="venue-filter-select"
-              aria-label="Filter by area"
-              value={area}
-              onChange={(e) => {
-                setArea(e.target.value)
-                setPage(1)
-              }}
-            >
-              <option value="">All areas</option>
-              {areaDropdownOptions.map((item) => (
-                <option key={item} value={item}>{item}</option>
-              ))}
-            </select>
             <select
               className="venue-filter-select"
               aria-label="Filter by capacity range"
@@ -700,25 +581,6 @@ export function AdminVenuesPage() {
                 <X size={13} /> Clear filters
               </button>
             )}
-          </div>
-          <div className="venue-filter-amenities">
-            <span className="venue-filter-sublabel">Amenities:</span>
-            <div className="venue-amenity-pills" role="group" aria-label="Filter by amenities">
-              {AMENITY_OPTIONS.map((opt) => {
-                const selected = amenities.includes(opt.value)
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={selected}
-                    className={`venue-amenity-pill${selected ? ' is-selected' : ''}`}
-                    onClick={() => toggleAmenityFilter(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>
           </div>
         </section>
       )}
@@ -819,7 +681,6 @@ export function AdminVenuesPage() {
                     {isQuickEditing && (
                       <VenueQuickFillForm
                         venue={v}
-                        areaSuggestions={areaSuggestions}
                         onCancel={() => setQuickEditId(null)}
                         onSaved={async () => {
                           setQuickEditId(null)
@@ -845,8 +706,8 @@ export function AdminVenuesPage() {
                     >
                       <div className="venue-mobile-card-title">
                         <strong>{v.name}</strong>
-                        <small className={!v.area && v.capacity == null ? 'venue-not-specified' : undefined}>
-                          {v.area || 'Area: Not specified'} · {v.capacity != null ? `${v.capacity} cap` : 'Capacity: Not specified'}
+                        <small className={v.capacity == null ? 'venue-not-specified' : undefined}>
+                          {v.capacity != null ? `${v.capacity} cap` : 'Capacity: Not specified'} · {getVenueTypeLabel(v.venue_type)}
                         </small>
                       </div>
                       <div className="venue-mobile-card-meta">
@@ -882,7 +743,6 @@ export function AdminVenuesPage() {
                       {isQuickEditing && (
                         <VenueQuickFillForm
                           venue={v}
-                          areaSuggestions={areaSuggestions}
                           onCancel={() => setQuickEditId(null)}
                           onSaved={async () => {
                             setQuickEditId(null)
@@ -1017,7 +877,6 @@ export function AdminVenuesPage() {
         open={modalState.open}
         venue={modalState.venue}
         initialValues={modalState.initialValues}
-        knownAreas={facets.areas || []}
         onClose={() => setModalState({ open: false, venue: null, initialValues: null, linkAfterCreate: null })}
         onSaved={async (created) => {
           setAllVenues([])

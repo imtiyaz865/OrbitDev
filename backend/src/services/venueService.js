@@ -1,14 +1,13 @@
 import { z } from 'zod'
 import { TZ } from '../config/timezone.js'
 import {
-  AMENITY_VALUES,
   COST_TYPE_VALUES,
   VENUE_TYPE_VALUES,
 } from '../config/venueOptions.js'
 import { isGenericVenue, matchVenue, normalizeVenue } from './venueMatching.js'
 
 export const BASE_VENUE_COLUMNS = 'id,name,address,city,maps_url,aliases,created_at,updated_at'
-export const EXTENDED_VENUE_COLUMNS = 'id,name,address,city,maps_url,aliases,area,capacity,venue_type,cost_type,amenities,created_at,updated_at'
+export const EXTENDED_VENUE_COLUMNS = 'id,name,address,city,maps_url,aliases,capacity,venue_type,cost_type,created_at,updated_at'
 
 export const VENUE_SORT_OPTIONS = ['name', 'capacity', 'events', 'upcoming', 'last', 'created']
 const MAX_SEARCH_LENGTH = 200
@@ -64,21 +63,6 @@ const optionalFixedEnum = (values, label) => z.preprocess(
   }).nullable().optional(),
 )
 
-const optionalAmenities = z.preprocess(
-  (v) => {
-    if (v === undefined) return undefined
-    if (v === null) return null
-    if (Array.isArray(v)) {
-      const cleaned = [...new Set(v.map((item) => String(item || '').trim()).filter(Boolean))]
-      return cleaned.length > 0 ? cleaned : null
-    }
-    return v
-  },
-  z.array(z.enum(AMENITY_VALUES, {
-    errorMap: () => ({ message: `Amenities must be from: ${AMENITY_VALUES.join(', ')}.` }),
-  })).max(AMENITY_VALUES.length).nullable().optional(),
-)
-
 export const venueSchema = z.object({
   name: z.string().trim().min(1, 'Venue name is required.').max(200),
   address: optionalText(600),
@@ -88,11 +72,9 @@ export const venueSchema = z.object({
   ),
   maps_url: optionalUrl,
   aliases: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
-  area: optionalText(120),
   capacity: optionalCapacity,
   venue_type: optionalFixedEnum(VENUE_TYPE_VALUES, 'Venue type'),
   cost_type: optionalFixedEnum(COST_TYPE_VALUES, 'Cost type'),
-  amenities: optionalAmenities,
 })
 
 export const venueUpdateSchema = venueSchema.partial().refine(
@@ -113,10 +95,6 @@ export const venueMergeSchema = z.object({
   target_id: z.string().uuid(),
 })
 
-function escapeIlikeLiteral(value) {
-  return String(value || '').replace(/[\\%_]/g, (ch) => `\\${ch}`)
-}
-
 function parseNonNegativeInt(raw, label) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return { value: null }
   const text = String(raw).trim()
@@ -136,7 +114,6 @@ export function parseVenueListQuery(query = {}) {
   }
   const order = str('order') === 'desc' ? 'desc' : 'asc'
   const search = str('search').slice(0, MAX_SEARCH_LENGTH)
-  const area = str('area').slice(0, 120)
 
   const venueType = str('venue_type')
   if (venueType && !VENUE_TYPE_VALUES.includes(venueType)) {
@@ -146,18 +123,6 @@ export function parseVenueListQuery(query = {}) {
   const costType = str('cost_type')
   if (costType && !COST_TYPE_VALUES.includes(costType)) {
     return { error: `cost_type must be one of: ${COST_TYPE_VALUES.join(', ')}.` }
-  }
-
-  const rawAmenities = Array.isArray(query.amenities)
-    ? query.amenities.flatMap((v) => String(v).split(','))
-    : typeof query.amenities === 'string'
-      ? query.amenities.split(',')
-      : []
-  const amenities = [...new Set(rawAmenities.map((item) => item.trim()).filter(Boolean))]
-  for (const amenity of amenities) {
-    if (!AMENITY_VALUES.includes(amenity)) {
-      return { error: `amenities must be from: ${AMENITY_VALUES.join(', ')}.` }
-    }
   }
 
   const minRes = parseNonNegativeInt(query.capacity_min, 'capacity_min')
@@ -182,10 +147,8 @@ export function parseVenueListQuery(query = {}) {
     sort,
     order,
     search,
-    area,
     venueType,
     costType,
-    amenities,
     capacityMin: minRes.value,
     capacityMax: maxRes.value,
     incomplete,
@@ -272,18 +235,14 @@ export function todayIndiaString() {
 }
 
 export function isVenueIncomplete(venue) {
-  return !venue.area
-    || venue.capacity === null
+  return venue.capacity === null
     || venue.capacity === undefined
     || !venue.venue_type
     || !venue.cost_type
-    || !Array.isArray(venue.amenities)
-    || venue.amenities.length === 0
 }
 
 function applyVenueSqlFilters(query, filters) {
   let next = query
-  if (filters.area) next = next.ilike('area', escapeIlikeLiteral(filters.area))
   if (filters.venueType) next = next.eq('venue_type', filters.venueType)
   if (filters.costType) next = next.eq('cost_type', filters.costType)
   if (filters.capacityMin !== null && filters.capacityMin !== undefined) {
@@ -292,21 +251,18 @@ function applyVenueSqlFilters(query, filters) {
   if (filters.capacityMax !== null && filters.capacityMax !== undefined) {
     next = next.lte('capacity', filters.capacityMax)
   }
-  if (filters.amenities?.length) next = next.contains('amenities', filters.amenities)
   if (filters.incomplete) {
-    next = next.or('area.is.null,capacity.is.null,venue_type.is.null,cost_type.is.null,amenities.is.null')
+    next = next.or('capacity.is.null,venue_type.is.null,cost_type.is.null')
   }
   return next
 }
 
 function hasNewColumnFiltersOrSort(filters) {
   return Boolean(
-    filters.area
-    || filters.venueType
+    filters.venueType
     || filters.costType
     || filters.capacityMin !== null && filters.capacityMin !== undefined
     || filters.capacityMax !== null && filters.capacityMax !== undefined
-    || (filters.amenities && filters.amenities.length > 0)
     || filters.incomplete
     || filters.sort === 'capacity',
   )
@@ -355,14 +311,11 @@ async function fetchEventStatsByVenue(supabase, venueIds = null) {
 
 function enrichVenueRow(venue, statsById) {
   const st = statsById.get(venue.id)
-  const amenities = Array.isArray(venue.amenities) && venue.amenities.length > 0 ? venue.amenities : null
   return {
     ...venue,
-    area: venue.area ?? null,
     capacity: venue.capacity ?? null,
     venue_type: venue.venue_type ?? null,
     cost_type: venue.cost_type ?? null,
-    amenities,
     aliases: Array.isArray(venue.aliases) ? venue.aliases : [],
     event_count: st?.event_count || 0,
     upcoming_count: st?.upcoming_count || 0,
@@ -374,25 +327,18 @@ function enrichVenueRow(venue, statsById) {
 async function fetchVenueFacets(supabase) {
   const { data, error } = await supabase
     .from('venues')
-    .select('area,capacity,venue_type,cost_type,amenities')
+    .select('capacity,venue_type,cost_type')
   if (error) {
     if (isMissingVenueFilterColumnError(error)) {
-      return { areas: [], incomplete_count: 0 }
+      return { incomplete_count: 0 }
     }
     throw error
   }
-  const areaMap = new Map()
   let incompleteCount = 0
   for (const row of data || []) {
-    const trimmedArea = typeof row.area === 'string' ? row.area.trim() : ''
-    if (trimmedArea) {
-      const key = trimmedArea.toLowerCase()
-      if (!areaMap.has(key)) areaMap.set(key, trimmedArea)
-    }
     if (isVenueIncomplete(row)) incompleteCount += 1
   }
-  const areas = [...areaMap.values()].sort((a, b) => a.localeCompare(b))
-  return { areas, incomplete_count: incompleteCount }
+  return { incomplete_count: incompleteCount }
 }
 
 export async function listVenuesWithStats(supabase, options = {}) {
@@ -400,10 +346,8 @@ export async function listVenuesWithStats(supabase, options = {}) {
     sort = 'name',
     order = 'asc',
     search = '',
-    area = '',
     venueType = '',
     costType = '',
-    amenities = [],
     capacityMin = null,
     capacityMax = null,
     incomplete = false,
@@ -416,10 +360,8 @@ export async function listVenuesWithStats(supabase, options = {}) {
     sort,
     order,
     search,
-    area,
     venueType,
     costType,
-    amenities,
     capacityMin,
     capacityMax,
     incomplete,
@@ -487,7 +429,6 @@ export async function listVenuesWithStats(supabase, options = {}) {
     if (!q) return true
     if (v.name.toLowerCase().includes(q)) return true
     if (v.address && v.address.toLowerCase().includes(q)) return true
-    if (v.area && v.area.toLowerCase().includes(q)) return true
     const aliases = Array.isArray(v.aliases) ? v.aliases : []
     return aliases.some((a) => a.toLowerCase().includes(q))
   })

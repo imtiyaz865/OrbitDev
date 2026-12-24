@@ -11,7 +11,7 @@ let baseUrl
 let supabaseUrl
 let simulateMissing013Columns = false
 
-const NEW_VENUE_COLS = new Set(['area', 'capacity', 'venue_type', 'cost_type', 'amenities'])
+const NEW_VENUE_COLS = new Set(['capacity', 'venue_type', 'cost_type'])
 const ownerUser = { id: 'owner-user', email: 'owner@example.com' }
 
 const venues = new Map([
@@ -89,9 +89,9 @@ function applyPostgrestFilters(rows, url) {
   for (const [key, rawVal] of url.searchParams.entries()) {
     if (['select', 'order', 'offset', 'limit'].includes(key)) continue
     if (key === 'or') {
-      // Handle incomplete filter: (area.is.null,capacity.is.null,...)
+      // Handle incomplete filter: (capacity.is.null,venue_type.is.null,cost_type.is.null)
       result = result.filter((row) => (
-        row.area == null || row.capacity == null || row.venue_type == null || row.cost_type == null || row.amenities == null
+        row.capacity == null || row.venue_type == null || row.cost_type == null
       ))
       continue
     }
@@ -164,7 +164,7 @@ before(async () => {
       if (simulateMissing013Columns && selectCols.some((c) => NEW_VENUE_COLS.has(c))) {
         return respond(response, 400, {
           code: '42703',
-          message: 'column venues.area does not exist',
+          message: 'column venues.capacity does not exist',
         })
       }
 
@@ -255,11 +255,9 @@ test('unpaginated GET /api/admin/venues keeps existing shape and includes NULL-c
   assert.equal(Array.isArray(res.body.data), true)
   assert.equal(res.body.data.length, 3)
   const legacy = res.body.data.find((v) => v.name === 'Legacy Auditorium')
-  assert.equal(legacy.area, null)
   assert.equal(legacy.capacity, null)
   assert.equal(legacy.venue_type, null)
   assert.equal(legacy.cost_type, null)
-  assert.equal(legacy.amenities, null)
 })
 
 test('paginated GET /api/admin/venues returns pagination, facets, and filters server-side', async () => {
@@ -267,7 +265,6 @@ test('paginated GET /api/admin/venues returns pagination, facets, and filters se
   assert.equal(allRes.status, 200)
   assert.equal(allRes.body.data.length, 3)
   assert.deepEqual(allRes.body.pagination, { page: 1, page_size: 20, total: 3, total_pages: 1 })
-  assert.deepEqual(allRes.body.facets.areas, ['Gachibowli', 'HITEC City'])
   assert.equal(allRes.body.facets.incomplete_count, 1)
 
   const page2Res = await adminFetch('/api/admin/venues?page=2&page_size=2&sort=name&order=asc')
@@ -277,20 +274,24 @@ test('paginated GET /api/admin/venues returns pagination, facets, and filters se
   assert.equal(page2Res.body.pagination.total_pages, 2)
   assert.equal(page2Res.body.data[0].name, 'T-Hub 2.0')
 
-  const areaRes = await adminFetch('/api/admin/venues?page=1&area=hitec%20city')
-  assert.equal(areaRes.status, 200)
-  assert.equal(areaRes.body.data.length, 1)
-  assert.equal(areaRes.body.data[0].name, 'T-Hub 2.0')
+  const typeRes = await adminFetch('/api/admin/venues?page=1&venue_type=tech_park')
+  assert.equal(typeRes.status, 200)
+  assert.equal(typeRes.body.data.length, 1)
+  assert.equal(typeRes.body.data[0].name, 'T-Hub 2.0')
 
   const capRes = await adminFetch('/api/admin/venues?page=1&capacity_min=50&capacity_max=150')
   assert.equal(capRes.status, 200)
   assert.equal(capRes.body.data.length, 1)
   assert.equal(capRes.body.data[0].name, 'Draper Startup House')
 
-  const amenityRes = await adminFetch('/api/admin/venues?page=1&amenities=wifi,parking')
-  assert.equal(amenityRes.status, 200)
-  assert.equal(amenityRes.body.data.length, 1)
-  assert.equal(amenityRes.body.data[0].name, 'T-Hub 2.0')
+  const costRes = await adminFetch('/api/admin/venues?page=1&cost_type=free')
+  assert.equal(costRes.status, 200)
+  assert.equal(costRes.body.data.length, 1)
+  assert.equal(costRes.body.data[0].name, 'Draper Startup House')
+
+  const legacyUrlRes = await adminFetch('/api/admin/venues?page=1&area=HITEC%20City&amenities=wifi,parking')
+  assert.equal(legacyUrlRes.status, 200)
+  assert.equal(legacyUrlRes.body.data.length, 3)
 
   const incompleteRes = await adminFetch('/api/admin/venues?page=1&incomplete=true')
   assert.equal(incompleteRes.status, 200)
@@ -315,9 +316,6 @@ test('invalid fixed filter options and bad capacity ranges return 400', async ()
   const badCost = await adminFetch('/api/admin/venues?cost_type=barter')
   assert.equal(badCost.status, 400)
 
-  const badAmenity = await adminFetch('/api/admin/venues?amenities=wifi,pool')
-  assert.equal(badAmenity.status, 400)
-
   const badCapRange = await adminFetch('/api/admin/venues?capacity_min=300&capacity_max=100')
   assert.equal(badCapRange.status, 400)
 })
@@ -333,26 +331,21 @@ test('POST and PATCH /api/admin/venues validate fixed options and persist detail
     method: 'POST',
     body: JSON.stringify({
       name: '91springboard Kavuri Hills',
-      area: 'Madhapur',
       capacity: 120,
       venue_type: 'coworking',
       cost_type: 'sponsored',
-      amenities: ['wifi', 'projector', 'wifi'],
     }),
   })
   assert.equal(createRes.status, 201)
-  assert.equal(createRes.body.data.area, 'Madhapur')
   assert.equal(createRes.body.data.capacity, 120)
-  assert.deepEqual(createRes.body.data.amenities, ['wifi', 'projector'])
+  assert.equal(createRes.body.data.venue_type, 'coworking')
 
   const patchRes = await adminFetch('/api/admin/venues/33333333-3333-4333-8333-333333333333', {
     method: 'PATCH',
     body: JSON.stringify({
-      area: 'Madhapur',
       capacity: 200,
       venue_type: 'auditorium',
       cost_type: 'paid',
-      amenities: ['projector', 'mic'],
     }),
   })
   assert.equal(patchRes.status, 200)

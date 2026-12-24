@@ -19,12 +19,3 @@ export const COST_TYPE_OPTIONS = [
 ]
 
 export const COST_TYPE_VALUES = COST_TYPE_OPTIONS.map((item) => item.value)
-
-export const AMENITY_OPTIONS = [
-  { value: 'projector', label: 'Projector' },
-  { value: 'wifi', label: 'Wi-Fi' },
-  { value: 'mic', label: 'Mic' },
-  { value: 'parking', label: 'Parking' },
-]
-
-export const AMENITY_VALUES = AMENITY_OPTIONS.map((item) => item.value)

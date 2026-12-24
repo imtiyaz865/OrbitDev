@@ -122,12 +122,10 @@ export const adminApi = {
       sort = 'name',
       order = 'asc',
       search = '',
-      area = '',
       capacity_min = '',
       capacity_max = '',
       venue_type = '',
       cost_type = '',
-      amenities = [],
       incomplete = '',
       page,
       page_size,
@@ -135,13 +133,10 @@ export const adminApi = {
     if (sort) params.set('sort', sort)
     if (order) params.set('order', order)
     if (search) params.set('search', search)
-    if (area) params.set('area', area)
     if (capacity_min !== '' && capacity_min != null) params.set('capacity_min', String(capacity_min))
     if (capacity_max !== '' && capacity_max != null) params.set('capacity_max', String(capacity_max))
     if (venue_type) params.set('venue_type', venue_type)
     if (cost_type) params.set('cost_type', cost_type)
-    if (Array.isArray(amenities) && amenities.length > 0) params.set('amenities', amenities.join(','))
-    else if (typeof amenities === 'string' && amenities.trim()) params.set('amenities', amenities.trim())
     if (incomplete === true || incomplete === 'true') params.set('incomplete', 'true')
     if (page != null && page !== '') params.set('page', String(page))
     if (page_size != null && page_size !== '') params.set('page_size', String(page_size))
