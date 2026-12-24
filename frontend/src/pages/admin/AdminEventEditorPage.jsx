@@ -5,6 +5,7 @@ import { TimeField } from '../../components/TimeField.jsx'
 import { CommunitySelect } from '../../components/admin/CommunitySelect.jsx'
 import { VenueSelect } from '../../components/admin/VenueSelect.jsx'
 import { adminApi } from '../../services/adminApi.js'
+import { EventSponsorsField } from '../../components/admin/EventSponsorsField.jsx'
 import { runSingleSubmission } from '../../utils/singleSubmission.js'
 import { classifyEventType, eventTypeOptions } from '../../utils/eventType.js'
 import { registrationStatusOptions, registrationStatusSelectValue } from '../../utils/registrationStatus.js'
@@ -896,7 +897,7 @@ export function AdminEventEditorPage() {
         </details>
 
         <StructuredEntries type="speakers" entries={event.speakers || []} onChange={(items) => updateField('speakers', items)} />
-        <StructuredEntries type="sponsors" entries={event.sponsors || []} onChange={(items) => updateField('sponsors', items)} />
+        <EventSponsorsField eventId={event.id} entries={event.sponsors || []} onChange={(items) => updateField('sponsors', items)} />
         <StructuredEntries type="agenda_items" entries={event.agenda_items || []} onChange={(items) => updateField('agenda_items', items)} />
 
         <details className="editor-disclosure">

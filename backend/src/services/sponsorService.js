@@ -263,7 +263,11 @@ function normalizeSponsorKey(name) {
 }
 
 export async function previewSponsorsFromEvents(supabase) {
-  const [{ data: events, error: eventsError }, { data: existingSponsors, error: sponsorsError }] = await Promise.all([
+  const [
+    { data: events, error: eventsError },
+    { data: existingSponsors, error: sponsorsError },
+    { data: existingLinks, error: linksError },
+  ] = await Promise.all([
     supabase
       .from('events')
       .select('id,name,start_date,venue_id,community_id,sponsors')
@@ -272,9 +276,18 @@ export async function previewSponsorsFromEvents(supabase) {
     supabase
       .from('sponsors')
       .select('id,name,website,logo_path'),
+    supabase
+      .from('sponsorships')
+      .select('sponsor_id,event_id')
+      .not('event_id', 'is', null),
   ])
   if (eventsError) throw eventsError
   if (sponsorsError) throw sponsorsError
+  if (linksError) throw linksError
+
+  const linkedPairs = new Set(
+    (existingLinks || []).map((l) => `${l.sponsor_id}:${l.event_id}`),
+  )
 
   const existingByKey = new Map()
   for (const sp of existingSponsors || []) {
@@ -322,6 +335,10 @@ export async function previewSponsorsFromEvents(supabase) {
   return [...groups.values()]
     .map((g) => {
       const existing = existingByKey.get(g.key) || null
+      const unlinkedEvents = existing
+        ? g.events.filter((ev) => !linkedPairs.has(`${existing.id}:${ev.id}`))
+        : g.events
+      if (unlinkedEvents.length === 0) return null
       const websites = [...g.websites]
       const logoUrls = [...g.logoUrls]
       const websiteDiffers = websites.length > 1
@@ -338,9 +355,10 @@ export async function previewSponsorsFromEvents(supabase) {
         differs_across_events: websiteDiffers || logoDiffers,
         website_differs: websiteDiffers,
         logo_differs: logoDiffers,
-        events: g.events,
+        events: unlinkedEvents,
       }
     })
+    .filter(Boolean)
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
