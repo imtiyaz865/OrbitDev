@@ -173,9 +173,9 @@ export const adminApi = {
     return request(`/admin/sponsors${qs ? `?${qs}` : ''}`, { signal })
   },
   getSponsorImportPreview: (signal) => request('/admin/sponsors/import-preview', { signal }),
-  importSponsorsFromEvents: (keys) => request('/admin/sponsors/import', {
+  importSponsorsFromEvents: (groups) => request('/admin/sponsors/import', {
     method: 'POST',
-    body: JSON.stringify({ keys }),
+    body: JSON.stringify({ groups }),
   }),
   getSponsor: (id, signal) => request(`/admin/sponsors/${encodeURIComponent(id)}`, { signal }),
   createSponsor: (payload) => request('/admin/sponsors', { method: 'POST', body: JSON.stringify(payload) }),

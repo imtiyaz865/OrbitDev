@@ -1769,13 +1769,20 @@ adminRouter.get('/sponsors/import-preview', async (_request, response) => {
 adminRouter.post('/sponsors/import', async (request, response) => {
   try {
     const schema = z.object({
-      keys: z.array(z.string().min(1).max(200)).min(1, 'Select at least one sponsor to import.').max(500),
+      keys: z.array(z.string().min(1).max(200)).max(500).optional(),
+      groups: z.array(z.object({
+        keys: z.array(z.string().min(1).max(200)).min(1),
+        name: z.string().trim().min(1).max(200),
+      })).max(500).optional(),
+    }).refine((d) => (d.groups?.length || 0) > 0 || (d.keys?.length || 0) > 0, {
+      message: 'Select at least one sponsor to import.',
     })
     const parsed = schema.safeParse(request.body || {})
     if (!parsed.success) {
       return response.status(400).json({ error: { message: parsed.error.issues[0]?.message || 'Select sponsors to import.' } })
     }
-    const data = await importSponsorsFromEvents(getSupabase(), parsed.data.keys)
+    const items = parsed.data.groups?.length ? parsed.data.groups : parsed.data.keys
+    const data = await importSponsorsFromEvents(getSupabase(), items)
     return response.status(201).json({ data })
   } catch (error) {
     return sendSponsorError(response, error)
@@ -1799,8 +1806,11 @@ adminRouter.post('/sponsors', async (request, response) => {
       return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
     }
     const now = new Date().toISOString()
+    const trimmedName = parsed.data.name.trim()
+    const nameKey = trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'sponsor'
     const payload = {
-      name: parsed.data.name.trim(),
+      name: trimmedName,
+      name_key: nameKey,
       website: parsed.data.website ?? null,
       industry: parsed.data.industry ?? null,
       logo_path: parsed.data.logo_path ?? null,

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, LoaderCircle, X } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, GitMerge, LoaderCircle, Pencil, X } from 'lucide-react'
 import { toast } from 'react-toastify'
 import { adminApi } from '../../services/adminApi.js'
 
@@ -40,6 +40,8 @@ export function SponsorImportModal({ open, onClose, onImported }) {
   const [groups, setGroups] = useState([])
   const [selectedKeys, setSelectedKeys] = useState(() => new Set())
   const [expandedKeys, setExpandedKeys] = useState(() => new Set())
+  const [editingKey, setEditingKey] = useState(null)
+  const [editingName, setEditingName] = useState('')
   const [loading, setLoading] = useState(false)
   const [importing, setImporting] = useState(false)
   const [result, setResult] = useState(null)
@@ -52,10 +54,14 @@ export function SponsorImportModal({ open, onClose, onImported }) {
     setError('')
     setResult(null)
     setExpandedKeys(new Set())
+    setEditingKey(null)
     adminApi.getSponsorImportPreview(controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
-        const list = Array.isArray(res) ? res : res?.data || []
+        const list = (Array.isArray(res) ? res : res?.data || []).map((g) => ({
+          ...g,
+          sourceKeys: [g.key],
+        }))
         setGroups(list)
         setSelectedKeys(new Set(list.map((g) => g.key)))
       })
@@ -103,12 +109,67 @@ export function SponsorImportModal({ open, onClose, onImported }) {
     })
   }
 
+  function saveRename(key) {
+    const trimmed = editingName.trim()
+    if (trimmed) {
+      setGroups((prev) => prev.map((g) => (g.key === key ? { ...g, name: trimmed } : g)))
+    }
+    setEditingKey(null)
+    setEditingName('')
+  }
+
+  function mergeSelected() {
+    const toMerge = groups.filter((g) => selectedKeys.has(g.key))
+    if (toMerge.length < 2) return
+    const primary = toMerge[0]
+    const mergedKeys = [...new Set(toMerge.flatMap((g) => g.sourceKeys || [g.key]))]
+    const eventMap = new Map()
+    const websites = new Set()
+    const logoUrls = new Set()
+    for (const g of toMerge) {
+      for (const ev of g.events) {
+        if (!eventMap.has(ev.id)) eventMap.set(ev.id, ev)
+      }
+      for (const w of g.websites || []) websites.add(w)
+      for (const l of g.logo_urls || []) logoUrls.add(l)
+    }
+    const mergedGroup = {
+      ...primary,
+      sourceKeys: mergedKeys,
+      events: [...eventMap.values()],
+      websites: [...websites],
+      logo_urls: [...logoUrls],
+      website: [...websites][0] || null,
+      logo_url: [...logoUrls][0] || null,
+      differs_across_events: websites.size > 1 || logoUrls.size > 1,
+    }
+    const mergedKeySet = new Set(toMerge.map((g) => g.key))
+    setGroups((prev) => prev.flatMap((g) => {
+      if (g.key === primary.key) return [mergedGroup]
+      if (mergedKeySet.has(g.key)) return []
+      return [g]
+    }))
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      for (const k of mergedKeySet) {
+        if (k !== primary.key) next.delete(k)
+      }
+      return next
+    })
+    toast.success(`Merged ${toMerge.length} groups into "${primary.name}".`)
+  }
+
   async function handleConfirmImport() {
-    if (selectedKeys.size === 0 || importing) return
+    const chosen = groups.filter((g) => selectedKeys.has(g.key))
+    if (chosen.length === 0 || importing) return
     setImporting(true)
     setError('')
     try {
-      const res = await adminApi.importSponsorsFromEvents([...selectedKeys])
+      const payload = chosen.map((g) => ({
+        keys: g.sourceKeys || [g.key],
+        name: g.name,
+      }))
+      const res = await adminApi.importSponsorsFromEvents(payload)
       const summary = res?.data || res
       setResult(summary)
       toast.success(`Imported ${summary.created_sponsors} sponsor(s) and ${summary.created_sponsorships} sponsorship(s).`)
@@ -148,9 +209,21 @@ export function SponsorImportModal({ open, onClose, onImported }) {
         </header>
 
         <div className="venue-modal-body" style={{ gap: 12 }}>
-          <p className="admin-muted" style={{ margin: 0, fontSize: 13 }}>
-            Scans active events with non-empty <code>public.events.sponsors</code>. Uncheck any group to skip it.
-          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <p className="admin-muted" style={{ margin: 0, fontSize: 13 }}>
+              Scans active events with non-empty <code>public.events.sponsors</code>. Rename or merge groups before confirming.
+            </p>
+            {!result && !loading && selectedKeys.size >= 2 && (
+              <button
+                type="button"
+                className="admin-secondary-button"
+                style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                onClick={mergeSelected}
+              >
+                <GitMerge size={13} /> Merge selected ({selectedKeys.size})
+              </button>
+            )}
+          </div>
 
           {error && <div className="admin-alert" role="alert">{error}</div>}
 
@@ -194,15 +267,16 @@ export function SponsorImportModal({ open, onClose, onImported }) {
                         onChange={toggleAll}
                       />
                     </th>
-                    <th style={{ padding: '9px 10px', width: '30%' }}>Sponsor</th>
+                    <th style={{ padding: '9px 10px', width: '32%' }}>Sponsor</th>
                     <th style={{ padding: '9px 10px', width: 54 }}>Logo</th>
-                    <th style={{ padding: '9px 10px', width: '24%' }}>Website</th>
+                    <th style={{ padding: '9px 10px', width: '22%' }}>Website</th>
                     <th style={{ padding: '9px 10px', width: '28%' }}>Events</th>
                   </tr>
                 </thead>
                 <tbody>
                   {groups.map((g) => {
                     const isExpanded = expandedKeys.has(g.key)
+                    const isEditing = editingKey === g.key
                     return (
                       <Fragment key={g.key}>
                         <tr style={{ borderBottom: '1px solid var(--line)' }}>
@@ -215,8 +289,41 @@ export function SponsorImportModal({ open, onClose, onImported }) {
                               onChange={() => toggleOne(g.key)}
                             />
                           </td>
-                          <td style={{ padding: '9px 10px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={g.name}>
-                            <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{g.name}</div>
+                          <td style={{ padding: '9px 10px', overflow: 'hidden' }} title={g.name}>
+                            {isEditing ? (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingName}
+                                  onChange={(e) => setEditingName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') saveRename(g.key)
+                                    if (e.key === 'Escape') setEditingKey(null)
+                                  }}
+                                  style={{ width: '100%', height: 26, padding: '0 6px', fontSize: 12.5 }}
+                                />
+                                <button type="button" className="admin-icon-button" aria-label="Save name" onClick={() => saveRename(g.key)}>
+                                  <Check size={12} />
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
+                                <button
+                                  type="button"
+                                  className="admin-icon-button"
+                                  style={{ width: 22, height: 22, flexShrink: 0 }}
+                                  aria-label={`Rename ${g.name}`}
+                                  onClick={() => {
+                                    setEditingKey(g.key)
+                                    setEditingName(g.name)
+                                  }}
+                                >
+                                  <Pencil size={11} />
+                                </button>
+                              </div>
+                            )}
                             <span className="admin-muted" style={{ fontSize: 11.5 }}>
                               {g.status === 'link_existing' ? 'Will link to existing' : 'Will create new'}
                             </span>

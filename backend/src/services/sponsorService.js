@@ -259,7 +259,7 @@ export async function getSponsorDetail(supabase, sponsorId) {
 }
 
 function normalizeSponsorKey(name) {
-  return String(name || '').trim().toLowerCase()
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
 export async function previewSponsorsFromEvents(supabase) {
@@ -344,14 +344,48 @@ export async function previewSponsorsFromEvents(supabase) {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export async function importSponsorsFromEvents(supabase, selectedKeys = []) {
-  const keySet = new Set((selectedKeys || []).map((k) => normalizeSponsorKey(k)).filter(Boolean))
-  if (keySet.size === 0) {
+export async function importSponsorsFromEvents(supabase, selectedItems = []) {
+  const normalizedItems = (selectedItems || [])
+    .map((item) => {
+      if (typeof item === 'string') {
+        const key = normalizeSponsorKey(item)
+        return key ? { keys: [key], name: null } : null
+      }
+      if (item && Array.isArray(item.keys)) {
+        const keys = item.keys.map((k) => normalizeSponsorKey(k)).filter(Boolean)
+        return keys.length > 0 ? { keys, name: typeof item.name === 'string' ? item.name.trim() : null } : null
+      }
+      return null
+    })
+    .filter(Boolean)
+
+  if (normalizedItems.length === 0) {
     throw new HttpError(400, 'Select at least one sponsor group to import.')
   }
 
   const allGroups = await previewSponsorsFromEvents(supabase)
-  const chosen = allGroups.filter((g) => keySet.has(g.key))
+  const groupByKey = new Map(allGroups.map((g) => [g.key, g]))
+
+  const chosen = []
+  for (const item of normalizedItems) {
+    const matched = item.keys.map((k) => groupByKey.get(k)).filter(Boolean)
+    if (matched.length === 0) continue
+    const primary = matched[0]
+    const mergedEventsMap = new Map()
+    for (const g of matched) {
+      for (const ev of g.events) {
+        if (!mergedEventsMap.has(ev.id)) mergedEventsMap.set(ev.id, ev)
+      }
+    }
+    chosen.push({
+      ...primary,
+      name: item.name || primary.name,
+      existing_sponsor_id: matched.find((g) => g.existing_sponsor_id)?.existing_sponsor_id || null,
+      website: matched.find((g) => g.website)?.website || null,
+      events: [...mergedEventsMap.values()],
+    })
+  }
+
   if (chosen.length === 0) {
     throw new HttpError(400, 'No matching sponsor groups found to import.')
   }
@@ -382,6 +416,7 @@ export async function importSponsorsFromEvents(supabase, selectedKeys = []) {
         .from('sponsors')
         .insert({
           name: group.name.trim(),
+          name_key: slugifySponsorName(group.name),
           website: validWebsite,
           industry: null,
           logo_path: null,
