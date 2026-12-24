@@ -13,6 +13,7 @@ import {
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'react-toastify'
 import { SponsorFormModal } from '../../components/admin/SponsorFormModal.jsx'
+import { SponsorImportModal } from '../../components/admin/SponsorImportModal.jsx'
 import { SponsorSponsorshipsModal } from '../../components/admin/SponsorSponsorshipsModal.jsx'
 import { adminApi } from '../../services/adminApi.js'
 
@@ -30,6 +31,7 @@ export function AdminSponsorsPage() {
   const [communityId, setCommunityId] = useState(() => searchParams.get('community_id') || '')
 
   const [formModal, setFormModal] = useState({ open: false, sponsor: null })
+  const [importModalOpen, setImportModalOpen] = useState(false)
   const [sponsorshipSponsor, setSponsorshipSponsor] = useState(null)
   const [venues, setVenues] = useState([])
   const [events, setEvents] = useState([])
@@ -121,13 +123,22 @@ export function AdminSponsorsPage() {
           <h1>Sponsors</h1>
           <p>Sponsor directory, logos, and recorded past event sponsorships.</p>
         </div>
-        <button
-          type="button"
-          className="admin-primary-button"
-          onClick={() => setFormModal({ open: true, sponsor: null })}
-        >
-          <Plus size={15} /> Add sponsor
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="admin-secondary-button"
+            onClick={() => setImportModalOpen(true)}
+          >
+            Import from events
+          </button>
+          <button
+            type="button"
+            className="admin-primary-button"
+            onClick={() => setFormModal({ open: true, sponsor: null })}
+          >
+            <Plus size={15} /> Add sponsor
+          </button>
+        </div>
       </div>
 
       <section className="venue-filter-bar" aria-label="Search and filter sponsors">
@@ -296,6 +307,12 @@ export function AdminSponsorsPage() {
         events={events}
         onClose={() => setSponsorshipSponsor(null)}
         onChanged={() => loadSponsors()}
+      />
+
+      <SponsorImportModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        onImported={() => loadSponsors()}
       />
     </div>
   )

@@ -33,7 +33,9 @@ import {
 } from '../services/venueService.js'
 import {
   getSponsorDetail,
+  importSponsorsFromEvents,
   listSponsorsSummary,
+  previewSponsorsFromEvents,
   processAndUploadSponsorLogo,
   sponsorSchema,
   sponsorUpdateSchema,
@@ -1750,6 +1752,31 @@ adminRouter.post('/sponsors/logo', express.json({ limit: '3mb' }), async (reques
       nameHint: parsed.data.name_hint || 'sponsor',
     })
     return response.status(201).json({ data: { logo_path: logoPath } })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.get('/sponsors/import-preview', async (_request, response) => {
+  try {
+    const data = await previewSponsorsFromEvents(getSupabase())
+    return response.json({ data })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.post('/sponsors/import', async (request, response) => {
+  try {
+    const schema = z.object({
+      keys: z.array(z.string().min(1).max(200)).min(1, 'Select at least one sponsor to import.').max(500),
+    })
+    const parsed = schema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues[0]?.message || 'Select sponsors to import.' } })
+    }
+    const data = await importSponsorsFromEvents(getSupabase(), parsed.data.keys)
+    return response.status(201).json({ data })
   } catch (error) {
     return sendSponsorError(response, error)
   }

@@ -257,3 +257,180 @@ export async function getSponsorDetail(supabase, sponsorId) {
     })),
   }
 }
+
+function normalizeSponsorKey(name) {
+  return String(name || '').trim().toLowerCase()
+}
+
+export async function previewSponsorsFromEvents(supabase) {
+  const [{ data: events, error: eventsError }, { data: existingSponsors, error: sponsorsError }] = await Promise.all([
+    supabase
+      .from('events')
+      .select('id,name,start_date,venue_id,community_id,sponsors')
+      .is('deleted_at', null)
+      .order('start_date', { ascending: false, nullsFirst: false }),
+    supabase
+      .from('sponsors')
+      .select('id,name,website,logo_path'),
+  ])
+  if (eventsError) throw eventsError
+  if (sponsorsError) throw sponsorsError
+
+  const existingByKey = new Map()
+  for (const sp of existingSponsors || []) {
+    const key = normalizeSponsorKey(sp.name)
+    if (key && !existingByKey.has(key)) existingByKey.set(key, sp)
+  }
+
+  const groups = new Map()
+  for (const ev of events || []) {
+    if (!Array.isArray(ev.sponsors) || ev.sponsors.length === 0) continue
+    for (const raw of ev.sponsors) {
+      const rawName = String(raw?.name || '').trim()
+      if (!rawName) continue
+      const key = normalizeSponsorKey(rawName)
+
+      let group = groups.get(key)
+      if (!group) {
+        group = {
+          key,
+          name: rawName,
+          events: [],
+          eventIds: new Set(),
+          websites: new Set(),
+          logoUrls: new Set(),
+        }
+        groups.set(key, group)
+      }
+
+      const website = typeof raw?.website === 'string' && raw.website.trim() ? raw.website.trim() : null
+      const logoUrl = typeof raw?.logo_url === 'string' && raw.logo_url.trim() ? raw.logo_url.trim() : null
+      if (website) group.websites.add(website)
+      if (logoUrl) group.logoUrls.add(logoUrl)
+
+      if (!group.eventIds.has(ev.id)) {
+        group.eventIds.add(ev.id)
+        group.events.push({
+          id: ev.id,
+          name: ev.name,
+          start_date: ev.start_date || null,
+        })
+      }
+    }
+  }
+
+  return [...groups.values()]
+    .map((g) => {
+      const existing = existingByKey.get(g.key) || null
+      const websites = [...g.websites]
+      const logoUrls = [...g.logoUrls]
+      const websiteDiffers = websites.length > 1
+      const logoDiffers = logoUrls.length > 1
+      return {
+        key: g.key,
+        name: existing ? existing.name : g.name,
+        status: existing ? 'link_existing' : 'create_new',
+        existing_sponsor_id: existing?.id || null,
+        website: websites[0] || null,
+        websites,
+        logo_url: logoUrls[0] || null,
+        logo_urls: logoUrls,
+        differs_across_events: websiteDiffers || logoDiffers,
+        website_differs: websiteDiffers,
+        logo_differs: logoDiffers,
+        events: g.events,
+      }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export async function importSponsorsFromEvents(supabase, selectedKeys = []) {
+  const keySet = new Set((selectedKeys || []).map((k) => normalizeSponsorKey(k)).filter(Boolean))
+  if (keySet.size === 0) {
+    throw new HttpError(400, 'Select at least one sponsor group to import.')
+  }
+
+  const allGroups = await previewSponsorsFromEvents(supabase)
+  const chosen = allGroups.filter((g) => keySet.has(g.key))
+  if (chosen.length === 0) {
+    throw new HttpError(400, 'No matching sponsor groups found to import.')
+  }
+
+  const eventIds = [...new Set(chosen.flatMap((g) => g.events.map((e) => e.id)))]
+  const { data: eventRows, error: evErr } = await supabase
+    .from('events')
+    .select('id,name,start_date,venue_id,community_id')
+    .in('id', eventIds)
+    .is('deleted_at', null)
+  if (evErr) throw evErr
+  const eventMap = new Map((eventRows || []).map((e) => [e.id, e]))
+
+  let createdSponsors = 0
+  let linkedSponsors = 0
+  let createdSponsorships = 0
+  let skippedSponsorships = 0
+  const sponsorsNeedingLogo = []
+
+  for (const group of chosen) {
+    let sponsorId = group.existing_sponsor_id
+    let needsLogo = false
+
+    if (!sponsorId) {
+      const now = new Date().toISOString()
+      const validWebsite = group.website && isHttpUrl(group.website) ? group.website : null
+      const { data: inserted, error: insertErr } = await supabase
+        .from('sponsors')
+        .insert({
+          name: group.name.trim(),
+          website: validWebsite,
+          industry: null,
+          logo_path: null,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('id,name,logo_path')
+        .single()
+      if (insertErr) throw insertErr
+      sponsorId = inserted.id
+      needsLogo = !inserted.logo_path
+      createdSponsors += 1
+    } else {
+      linkedSponsors += 1
+    }
+
+    if (needsLogo) {
+      sponsorsNeedingLogo.push({ id: sponsorId, name: group.name })
+    }
+
+    for (const evRef of group.events) {
+      const ev = eventMap.get(evRef.id)
+      if (!ev) continue
+      const { error: spErr } = await supabase
+        .from('sponsorships')
+        .insert({
+          sponsor_id: sponsorId,
+          event_id: ev.id,
+          event_name: ev.name,
+          event_date: ev.start_date || null,
+          venue_id: ev.venue_id ?? null,
+          community_id: ev.community_id ?? null,
+        })
+      if (spErr) {
+        if (spErr.code === '23505') {
+          skippedSponsorships += 1
+          continue
+        }
+        throw spErr
+      }
+      createdSponsorships += 1
+    }
+  }
+
+  return {
+    created_sponsors: createdSponsors,
+    linked_sponsors: linkedSponsors,
+    created_sponsorships: createdSponsorships,
+    skipped_sponsorships: skippedSponsorships,
+    sponsors_needing_logo: sponsorsNeedingLogo,
+  }
+}
