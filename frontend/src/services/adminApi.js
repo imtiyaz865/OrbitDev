@@ -164,4 +164,27 @@ export const adminApi = {
     method: 'POST',
     body: JSON.stringify({ data_url: dataUrl, name_hint: nameHint }),
   }),
+  getSponsors: ({ search = '', industry = '', community_id = '' } = {}, signal) => {
+    const params = new URLSearchParams()
+    if (search) params.set('search', search)
+    if (industry) params.set('industry', industry)
+    if (community_id) params.set('community_id', community_id)
+    const qs = params.toString()
+    return request(`/admin/sponsors${qs ? `?${qs}` : ''}`, { signal })
+  },
+  getSponsor: (id, signal) => request(`/admin/sponsors/${encodeURIComponent(id)}`, { signal }),
+  createSponsor: (payload) => request('/admin/sponsors', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSponsor: (id, payload) => request(`/admin/sponsors/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteSponsor: (id) => request(`/admin/sponsors/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadSponsorLogo: ({ dataUrl, nameHint }) => request('/admin/sponsors/logo', {
+    method: 'POST',
+    body: JSON.stringify({ data_url: dataUrl, name_hint: nameHint }),
+  }),
+  addSponsorship: (sponsorId, payload) => request(`/admin/sponsors/${encodeURIComponent(sponsorId)}/sponsorships`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+  deleteSponsorship: (sponsorshipId) => request(`/admin/sponsorships/${encodeURIComponent(sponsorshipId)}`, {
+    method: 'DELETE',
+  }),
 }

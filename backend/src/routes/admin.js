@@ -32,6 +32,14 @@ import {
   venueUpdateSchema,
 } from '../services/venueService.js'
 import {
+  getSponsorDetail,
+  listSponsorsSummary,
+  processAndUploadSponsorLogo,
+  sponsorSchema,
+  sponsorUpdateSchema,
+  sponsorshipSchema,
+} from '../services/sponsorService.js'
+import {
   EVENT_IMAGE_COLUMNS,
   MAX_MANUAL_UPLOAD_BYTES,
   applyEventImageResult,
@@ -95,7 +103,11 @@ adminRouter.param('id', (request, response, next, id) => {
       ? 'Community ID'
       : request.path.startsWith('/venues/')
         ? 'Venue ID'
-        : 'Event ID'
+        : request.path.startsWith('/sponsors/')
+          ? 'Sponsor ID'
+          : request.path.startsWith('/sponsorships/')
+            ? 'Sponsorship ID'
+            : 'Event ID'
     return response.status(400).json({ error: { message: `${entity} must be a valid UUID.` } })
   }
   return next()
@@ -1618,5 +1630,214 @@ adminRouter.delete('/collaborations/:id', async (request, response) => {
     return response.json({ data: { deleted: true, id: data.id } })
   } catch (error) {
     return sendCollaborationError(response, error)
+  }
+})
+
+function sendSponsorError(response, error, fallback = 'Could not complete sponsor action.') {
+  console.error('[admin][sponsors] Error:', {
+    code: error?.code || null,
+    message: error?.message || String(error),
+    details: error?.details || null,
+    hint: error?.hint || null,
+  })
+  if (error?.status >= 400 && error?.status < 500) {
+    return response.status(error.status).json({ error: { message: error.message } })
+  }
+  if (error?.code === '23505') {
+    const msg = String(error?.message || '').includes('sponsorships')
+      ? 'This sponsor is already linked to that event.'
+      : 'A sponsor with that name already exists.'
+    return response.status(409).json({ error: { message: msg } })
+  }
+  if (error?.code === '23503') {
+    return response.status(400).json({ error: { message: 'Referenced event, venue, or community does not exist.' } })
+  }
+  const detail = ['42P01', '42703', 'PGRST204'].includes(error?.code)
+    ? 'Run pending database migrations in Supabase (014_sponsors.sql).'
+    : error?.message || fallback
+  return response.status(500).json({ error: { message: detail } })
+}
+
+adminRouter.get('/sponsors', async (request, response) => {
+  try {
+    const search = typeof request.query.search === 'string' ? request.query.search.trim().slice(0, 200) : ''
+    const industry = typeof request.query.industry === 'string' ? request.query.industry.trim().slice(0, 120) : ''
+    const communityId = typeof request.query.community_id === 'string' ? request.query.community_id.trim() : ''
+    if (communityId && !z.string().uuid().safeParse(communityId).success) {
+      return response.status(400).json({ error: { message: 'community_id must be a valid UUID.' } })
+    }
+    const result = await listSponsorsSummary(getSupabase(), { search, industry, communityId })
+    return response.json(result)
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.post('/sponsors/logo', express.json({ limit: '3mb' }), async (request, response) => {
+  try {
+    const schema = z.object({
+      data_url: z.string().min(1),
+      name_hint: z.string().max(160).optional(),
+    })
+    const parsed = schema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Provide a PNG, JPEG, or WebP logo image to upload.' } })
+    }
+    const logoPath = await processAndUploadSponsorLogo(getSupabase(), {
+      dataUrl: parsed.data.data_url,
+      nameHint: parsed.data.name_hint || 'sponsor',
+    })
+    return response.status(201).json({ data: { logo_path: logoPath } })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.get('/sponsors/:id', async (request, response) => {
+  try {
+    const detail = await getSponsorDetail(getSupabase(), request.params.id)
+    if (!detail) return response.status(404).json({ error: { message: 'Sponsor not found.' } })
+    return response.json({ data: detail })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.post('/sponsors', async (request, response) => {
+  try {
+    const parsed = sponsorSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const now = new Date().toISOString()
+    const payload = {
+      name: parsed.data.name.trim(),
+      website: parsed.data.website ?? null,
+      industry: parsed.data.industry ?? null,
+      logo_path: parsed.data.logo_path ?? null,
+      created_at: now,
+      updated_at: now,
+    }
+    const { data, error } = await getSupabase()
+      .from('sponsors')
+      .insert(payload)
+      .select()
+      .single()
+    if (error) throw error
+    return response.status(201).json({ data })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.patch('/sponsors/:id', async (request, response) => {
+  try {
+    const parsed = sponsorUpdateSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const updates = { ...parsed.data, updated_at: new Date().toISOString() }
+    const { data, error } = await getSupabase()
+      .from('sponsors')
+      .update(updates)
+      .eq('id', request.params.id)
+      .select()
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Sponsor not found.' } })
+    return response.json({ data })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.delete('/sponsors/:id', async (request, response) => {
+  try {
+    const { data, error } = await getSupabase()
+      .from('sponsors')
+      .delete()
+      .eq('id', request.params.id)
+      .select('id')
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Sponsor not found.' } })
+    return response.json({ data: { deleted: true, id: data.id } })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.post('/sponsors/:id/sponsorships', async (request, response) => {
+  try {
+    const parsed = sponsorshipSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+
+    const supabase = getSupabase()
+    const { data: sponsor, error: sponsorError } = await supabase
+      .from('sponsors')
+      .select('id')
+      .eq('id', request.params.id)
+      .maybeSingle()
+    if (sponsorError) throw sponsorError
+    if (!sponsor) return response.status(404).json({ error: { message: 'Sponsor not found.' } })
+
+    let payload
+    if (parsed.data.event_id) {
+      const { data: event, error: eventError } = await supabase
+        .from('events')
+        .select('id,name,start_date,venue_id,community_id')
+        .eq('id', parsed.data.event_id)
+        .is('deleted_at', null)
+        .maybeSingle()
+      if (eventError) throw eventError
+      if (!event) return response.status(404).json({ error: { message: 'Event not found.' } })
+
+      // Always snapshot event_name and event_date so hard-deleting the event never breaks constraints.
+      payload = {
+        sponsor_id: sponsor.id,
+        event_id: event.id,
+        event_name: event.name,
+        event_date: event.start_date || null,
+        venue_id: event.venue_id ?? parsed.data.venue_id ?? null,
+        community_id: event.community_id ?? parsed.data.community_id ?? null,
+      }
+    } else {
+      payload = {
+        sponsor_id: sponsor.id,
+        event_id: null,
+        event_name: parsed.data.event_name.trim(),
+        event_date: parsed.data.event_date ?? null,
+        venue_id: parsed.data.venue_id ?? null,
+        community_id: parsed.data.community_id ?? null,
+      }
+    }
+
+    const { data, error } = await supabase
+      .from('sponsorships')
+      .insert(payload)
+      .select()
+      .single()
+    if (error) throw error
+    return response.status(201).json({ data })
+  } catch (error) {
+    return sendSponsorError(response, error)
+  }
+})
+
+adminRouter.delete('/sponsorships/:id', async (request, response) => {
+  try {
+    const { data, error } = await getSupabase()
+      .from('sponsorships')
+      .delete()
+      .eq('id', request.params.id)
+      .select('id')
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return response.status(404).json({ error: { message: 'Sponsorship not found.' } })
+    return response.json({ data: { deleted: true, id: data.id } })
+  } catch (error) {
+    return sendSponsorError(response, error)
   }
 })

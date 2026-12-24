@@ -7183,3 +7183,170 @@ img.library-event-image.is-loading {
     min-height: 36px;
   }
 }
+
+
+/* Phase 2: Sponsors directory & sponsorships */
+.sponsor-list {
+  display: grid;
+  gap: 10px;
+}
+
+.sponsor-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sponsor-card-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sponsor-card-logo,
+.sponsor-card-logo-fallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.sponsor-card-logo {
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.sponsor-card-logo-fallback {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.sponsor-card-info {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.sponsor-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sponsor-card-title-row strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sponsor-website-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--accent, #60a5fa);
+  text-decoration: none;
+}
+
+.sponsor-website-link:hover {
+  text-decoration: underline;
+}
+
+.sponsor-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sponsor-logo-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sponsor-logo-preview,
+.sponsor-logo-placeholder {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.sponsor-logo-preview {
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.sponsor-logo-placeholder {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sponsor-logo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sponsor-add-sponsorship-box {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sponsor-add-sponsorship-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sponsor-sponsorship-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sponsor-sponsorship-info strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sponsor-sponsorship-info small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 768px) {
+  .sponsor-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sponsor-card-actions {
+    justify-content: flex-end;
+  }
+}

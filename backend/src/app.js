@@ -138,6 +138,7 @@ export function createApp() {
     if (
       request.path === '/api/admin/communities/logo'
       || request.path === '/api/admin/collaborations/image'
+      || request.path === '/api/admin/sponsors/logo'
     ) {
       return next()
     }
@@ -159,6 +160,7 @@ export function createApp() {
   app.use('/api/admin/reports', ...limiters.adminEmail)
   app.use('/api/admin/communities/logo', ...limiters.adminUpload)
   app.use('/api/admin/collaborations/image', ...limiters.adminUpload)
+  app.use('/api/admin/sponsors/logo', ...limiters.adminUpload)
   app.use('/api/admin', ...limiters.adminApi, ...whenQueryHasSearch(limiters.searchHeavy), adminRouter)
 
   app.use('/api/cron', ...limiters.cron, cronRouter)
