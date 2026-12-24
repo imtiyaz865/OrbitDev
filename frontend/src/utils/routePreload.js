@@ -17,7 +17,11 @@ export const publicRouteImporters = {
 /** Routes that must never receive the public curtain transition. */
 export function isTransitionExcluded(pathname = '') {
   const clean = normalizePathname(pathname)
-  return clean === '/admin' || clean.startsWith('/admin/') || clean === '/reset-password'
+  return clean === '/admin'
+    || clean.startsWith('/admin/')
+    || clean === '/organiser'
+    || clean.startsWith('/organiser/')
+    || clean === '/reset-password'
 }
 
 export function normalizePathname(pathname = '/') {

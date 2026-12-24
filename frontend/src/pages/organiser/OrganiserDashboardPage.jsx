@@ -12,10 +12,18 @@ import {
 import { useOutletContext } from 'react-router-dom'
 import { organiserApi } from '../../services/organiserApi.js'
 
+const VALID_WIDGETS = ['kpis', 'chart', 'recent', 'sponsors']
 const DEFAULT_PREFS = {
   range: 'all',
-  order: ['kpis', 'chart', 'sponsors'],
+  order: VALID_WIDGETS,
   hidden: [],
+}
+
+const WIDGET_LABELS = {
+  kpis: 'Summary numbers',
+  chart: 'Audience chart',
+  recent: 'Recent events',
+  sponsors: 'Past sponsors',
 }
 
 function loadPrefs(accountId) {
@@ -24,24 +32,17 @@ function loadPrefs(accountId) {
     const raw = window.localStorage.getItem(`organiser_dashboard_prefs:${accountId}`)
     if (!raw) return DEFAULT_PREFS
     const parsed = JSON.parse(raw)
-    const validWidgets = ['kpis', 'chart', 'sponsors']
     const order = Array.isArray(parsed.order)
-      ? [...new Set([...parsed.order.filter((w) => validWidgets.includes(w)), ...validWidgets])]
+      ? [...new Set([...parsed.order.filter((w) => VALID_WIDGETS.includes(w)), ...VALID_WIDGETS])]
       : DEFAULT_PREFS.order
     const hidden = Array.isArray(parsed.hidden)
-      ? parsed.hidden.filter((w) => validWidgets.includes(w))
+      ? parsed.hidden.filter((w) => VALID_WIDGETS.includes(w))
       : []
     const range = ['all', '12m', '6m'].includes(parsed.range) ? parsed.range : 'all'
     return { range, order, hidden }
   } catch {
     return DEFAULT_PREFS
   }
-}
-
-const WIDGET_LABELS = {
-  kpis: 'Summary KPIs',
-  chart: 'Audience over time',
-  sponsors: 'Past sponsors',
 }
 
 export function OrganiserDashboardPage() {
@@ -94,6 +95,11 @@ export function OrganiserDashboardPage() {
     return all.filter((ev) => ev.start_date && ev.start_date >= cutoffStr)
   }, [dashboard, prefs.range])
 
+  const recentEvents = useMemo(
+    () => [...filteredSeries].sort((a, b) => String(b.start_date).localeCompare(String(a.start_date))).slice(0, 6),
+    [filteredSeries],
+  )
+
   const kpis = useMemo(() => {
     let totalAtt = 0
     let recordedAtt = 0
@@ -111,8 +117,8 @@ export function OrganiserDashboardPage() {
     }
     return {
       eventsHeld: filteredSeries.length,
-      totalAttendance: recordedAtt > 0 ? totalAtt : null,
-      averageAttendance: recordedAtt > 0 ? Math.round(totalAtt / recordedAtt) : null,
+      totalAudience: recordedAtt > 0 ? totalAtt : null,
+      averageAudience: recordedAtt > 0 ? Math.round(totalAtt / recordedAtt) : null,
       recordedAtt,
       totalRegistrations: recordedReg > 0 ? totalReg : null,
       recordedReg,
@@ -154,83 +160,68 @@ export function OrganiserDashboardPage() {
 
     if (widgetId === 'kpis') {
       return (
-        <section key="kpis" className="organiser-kpi-grid" aria-label="Community summary">
-          <article className="organiser-kpi-card">
-            <span className="organiser-kpi-label">Events held</span>
-            <strong className="organiser-kpi-value">{kpis.eventsHeld}</strong>
-            <small className="organiser-kpi-sub">Published past events</small>
-          </article>
-          <article className="organiser-kpi-card">
-            <span className="organiser-kpi-label">Total attendance</span>
-            <strong className={`organiser-kpi-value${kpis.totalAttendance == null ? ' is-muted' : ''}`}>
-              {kpis.totalAttendance != null ? kpis.totalAttendance.toLocaleString() : 'Not recorded'}
+        <section key="kpis" className="org-kpi-strip" aria-label="Event summary">
+          <div className="org-kpi-cell">
+            <span className="org-kpi-label">Events held</span>
+            <strong className="org-kpi-value">{kpis.eventsHeld}</strong>
+            <span className="org-kpi-note">Published past events</span>
+          </div>
+          <div className="org-kpi-cell">
+            <span className="org-kpi-label">Total audience</span>
+            <strong className={`org-kpi-value${kpis.totalAudience == null ? ' is-unrecorded' : ''}`}>
+              {kpis.totalAudience != null ? kpis.totalAudience.toLocaleString() : 'Not recorded'}
             </strong>
-            <small className="organiser-kpi-sub">
-              {kpis.recordedAtt > 0
-                ? `Recorded for ${kpis.recordedAtt} of ${kpis.eventsHeld} events`
-                : 'No attendance recorded yet'}
-            </small>
-          </article>
-          <article className="organiser-kpi-card">
-            <span className="organiser-kpi-label">Average attendance</span>
-            <strong className={`organiser-kpi-value${kpis.averageAttendance == null ? ' is-muted' : ''}`}>
-              {kpis.averageAttendance != null ? kpis.averageAttendance.toLocaleString() : 'Not recorded'}
+            <span className="org-kpi-note">
+              {kpis.totalRegistrations != null
+                ? `Registrations (separate): ${kpis.totalRegistrations.toLocaleString()}`
+                : 'Actual attendance recorded'}
+            </span>
+          </div>
+          <div className="org-kpi-cell">
+            <span className="org-kpi-label">Average audience</span>
+            <strong className={`org-kpi-value${kpis.averageAudience == null ? ' is-unrecorded' : ''}`}>
+              {kpis.averageAudience != null ? kpis.averageAudience.toLocaleString() : 'Not recorded'}
             </strong>
-            <small className="organiser-kpi-sub">
-              {kpis.recordedAtt > 0
-                ? `Based on ${kpis.recordedAtt} of ${kpis.eventsHeld} events`
-                : 'Awaiting recorded attendance'}
-            </small>
-          </article>
-          {kpis.totalRegistrations != null && (
-            <article className="organiser-kpi-card">
-              <span className="organiser-kpi-label">Total registrations</span>
-              <strong className="organiser-kpi-value">{kpis.totalRegistrations.toLocaleString()}</strong>
-              <small className="organiser-kpi-sub">
-                Separate from attendance ({kpis.recordedReg} of {kpis.eventsHeld} events)
-              </small>
-            </article>
-          )}
+            <span className="org-kpi-note">
+              based on {kpis.recordedAtt} of {kpis.eventsHeld} events
+            </span>
+          </div>
         </section>
       )
     }
 
     if (widgetId === 'chart') {
       return (
-        <section key="chart" className="organiser-widget-card" aria-labelledby="chart-heading">
-          <div className="organiser-widget-head">
-            <div>
-              <h2 id="chart-heading">Audience over time</h2>
-              <p>Actual attendance per past event. Missing values are shown as "Not recorded".</p>
-            </div>
+        <section key="chart" className="org-section" aria-labelledby="org-chart-heading">
+          <div className="org-section-head">
+            <h2 id="org-chart-heading">Audience over time</h2>
+            <span>Actual attendance per event</span>
           </div>
           {filteredSeries.length === 0 ? (
-            <p className="admin-muted">No past events in this date range.</p>
+            <p className="org-empty">No past events in this date range.</p>
           ) : (
-            <div className="organiser-chart-list">
+            <div className="org-chart">
               {filteredSeries.map((ev) => {
                 const pct = ev.actual_attendance != null
-                  ? Math.max(4, Math.round((ev.actual_attendance / maxAttendance) * 100))
+                  ? Math.max(3, Math.round((ev.actual_attendance / maxAttendance) * 100))
                   : 0
                 return (
-                  <div key={ev.id} className="organiser-chart-row">
-                    <div className="organiser-chart-meta">
+                  <div key={ev.id} className="org-chart-row">
+                    <div className="org-chart-label">
                       <strong title={ev.name}>{ev.name}</strong>
-                      <small>{ev.start_date}{ev.venue_name ? ` · ${ev.venue_name}` : ''}</small>
+                      <small>{ev.start_date}</small>
                     </div>
-                    <div className="organiser-chart-bar-wrap">
-                      {ev.actual_attendance != null ? (
-                        <div className="organiser-chart-bar" style={{ width: `${pct}%` }} />
-                      ) : (
-                        <span className="venue-not-specified">Not recorded</span>
+                    <div className="org-chart-track" aria-hidden="true">
+                      {ev.actual_attendance != null && (
+                        <div className="org-chart-fill" style={{ width: `${pct}%` }} />
                       )}
                     </div>
-                    <div className="organiser-chart-val">
-                      <span>
-                        {ev.actual_attendance != null ? `${ev.actual_attendance} attended` : 'Not recorded'}
+                    <div className="org-chart-num">
+                      <span className={ev.actual_attendance == null ? 'org-muted' : undefined}>
+                        {ev.actual_attendance != null ? ev.actual_attendance.toLocaleString() : 'Not recorded'}
                       </span>
                       {ev.registrations_count != null && (
-                        <small>Registrations: {ev.registrations_count}</small>
+                        <small>Reg: {ev.registrations_count.toLocaleString()}</small>
                       )}
                     </div>
                   </div>
@@ -242,52 +233,75 @@ export function OrganiserDashboardPage() {
       )
     }
 
+    if (widgetId === 'recent') {
+      return (
+        <section key="recent" className="org-section" aria-labelledby="org-recent-heading">
+          <div className="org-section-head">
+            <h2 id="org-recent-heading">Recent events</h2>
+            <span>{recentEvents.length} shown</span>
+          </div>
+          {recentEvents.length === 0 ? (
+            <p className="org-empty">No past events recorded yet.</p>
+          ) : (
+            <div className="org-list">
+              {recentEvents.map((ev) => (
+                <div key={ev.id} className="org-list-row">
+                  <div className="org-list-main">
+                    <strong>{ev.name}</strong>
+                    <div className="org-list-meta">
+                      <span>{ev.start_date}</span>
+                      <span>·</span>
+                      <span>{ev.venue_name || 'Venue TBA'}</span>
+                    </div>
+                  </div>
+                  <div className="org-list-right">
+                    <span className={ev.actual_attendance == null ? 'org-muted' : undefined}>
+                      {ev.actual_attendance != null ? `${ev.actual_attendance.toLocaleString()} attended` : 'Not recorded'}
+                    </span>
+                    {ev.registrations_count != null && (
+                      <small>Registrations: {ev.registrations_count.toLocaleString()}</small>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )
+    }
+
     if (widgetId === 'sponsors') {
       const sponsors = dashboard?.past_sponsors || []
       return (
-        <section key="sponsors" className="organiser-widget-card" aria-labelledby="org-sponsors-heading">
-          <div className="organiser-widget-head">
-            <div>
-              <h2 id="org-sponsors-heading">Past sponsors ({sponsors.length})</h2>
-              <p>Sponsors from {organiser.community_name || 'your community'}&apos;s recorded past events.</p>
-            </div>
+        <section key="sponsors" className="org-section" aria-labelledby="org-sponsors-heading">
+          <div className="org-section-head">
+            <h2 id="org-sponsors-heading">Past sponsors</h2>
+            <span>{sponsors.length} total</span>
           </div>
           {sponsors.length === 0 ? (
-            <p className="admin-muted">No past sponsors recorded for your community yet.</p>
+            <p className="org-empty">No past sponsors recorded for {organiser.community_name || 'your community'} yet.</p>
           ) : (
-            <div className="sponsor-list">
+            <div className="org-sponsor-grid">
               {sponsors.map((sp) => (
-                <article key={sp.id} className="sponsor-card">
-                  <div className="sponsor-card-left">
-                    {sp.logo_path ? (
-                      <img src={sp.logo_path} alt={`${sp.name} logo`} className="sponsor-card-logo" loading="lazy" />
-                    ) : (
-                      <div className="sponsor-card-logo-fallback" aria-hidden="true"><Building2 size={18} /></div>
-                    )}
-                    <div className="sponsor-card-info">
-                      <div className="sponsor-card-title-row">
-                        <strong>{sp.name}</strong>
-                        {sp.industry && <span className="venue-meta-chip">{sp.industry}</span>}
-                        {sp.website && (
-                          <a href={sp.website} target="_blank" rel="noreferrer" className="sponsor-website-link">
-                            Website <ExternalLink size={11} />
-                          </a>
-                        )}
-                      </div>
-                      <div className="venue-meta-row">
-                        <span>Sponsored: <strong>{sp.events_sponsored}</strong></span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          Recent: {sp.recent_event_name || 'Not recorded'}
-                          {sp.recent_event_date ? ` (${sp.recent_event_date})` : ''}
-                        </span>
-                        {sp.recent_venue_name && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>Venue: {sp.recent_venue_name}</span>
-                          </>
-                        )}
-                      </div>
+                <article key={sp.id} className="org-sponsor-item">
+                  {sp.logo_path ? (
+                    <img src={sp.logo_path} alt={`${sp.name} logo`} className="org-sponsor-logo" loading="lazy" />
+                  ) : (
+                    <div className="org-sponsor-logo-fallback" aria-hidden="true"><Building2 size={18} /></div>
+                  )}
+                  <div className="org-sponsor-body">
+                    <div className="org-sponsor-head">
+                      <strong>{sp.name}</strong>
+                      {sp.website && (
+                        <a href={sp.website} target="_blank" rel="noreferrer" className="org-link" aria-label={`Visit ${sp.name} website`}>
+                          <ExternalLink size={12} />
+                        </a>
+                      )}
+                    </div>
+                    {sp.industry && <div className="org-sponsor-meta">{sp.industry}</div>}
+                    <div className="org-sponsor-meta">
+                      {sp.events_sponsored} {sp.events_sponsored === 1 ? 'event' : 'events'} with us
+                      {sp.recent_event_name ? ` · ${sp.recent_event_name}` : ''}
                     </div>
                   </div>
                 </article>
@@ -302,17 +316,17 @@ export function OrganiserDashboardPage() {
   }
 
   return (
-    <div className="admin-page">
-      <div className="admin-page-heading">
+    <div>
+      <header className="org-page-header">
         <div>
-          <span className="admin-eyebrow">{organiser.community_name || 'COMMUNITY'}</span>
+          <span className="org-eyebrow">{organiser.community_name || 'COMMUNITY'} · READ-ONLY</span>
           <h1>Dashboard</h1>
-          <p>Read-only overview of past events, recorded attendance, and community sponsors.</p>
+          <p className="org-page-subtitle">Past events, recorded audience numbers, and sponsors.</p>
         </div>
-        <div className="organiser-header-controls">
+        <div className="org-header-actions">
           <select
-            className="venue-filter-select"
-            aria-label="Date range filter"
+            className="org-select"
+            aria-label="Date range"
             value={prefs.range}
             onChange={(e) => setPrefs((prev) => ({ ...prev, range: e.target.value }))}
           >
@@ -322,51 +336,54 @@ export function OrganiserDashboardPage() {
           </select>
           <button
             type="button"
-            className="admin-secondary-button"
+            className="org-btn"
+            aria-expanded={customising}
             onClick={() => setCustomising((c) => !c)}
           >
-            <SlidersHorizontal size={14} /> Customise view
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Customise</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {customising && (
-        <section className="organiser-customise-panel" aria-label="Customise dashboard widgets">
-          <p className="admin-muted" style={{ margin: 0, fontSize: 12.5 }}>
-            View preferences are saved on this device for your account.
-          </p>
-          <div className="organiser-customise-list">
+        <section className="org-customise-panel" aria-label="Customise dashboard widgets">
+          <div className="org-customise-head">
+            <span>Show, hide, or reorder sections. Saved on this device.</span>
+            <button type="button" className="org-btn org-btn-ghost" onClick={() => setCustomising(false)}>Done</button>
+          </div>
+          <div className="org-customise-items">
             {prefs.order.map((widgetId, idx) => {
               const isHidden = prefs.hidden.includes(widgetId)
               return (
-                <div key={widgetId} className="organiser-customise-item">
+                <div key={widgetId} className="org-customise-row">
                   <span>{WIDGET_LABELS[widgetId]}</span>
-                  <div className="organiser-customise-actions">
+                  <div className="org-header-actions">
                     <button
                       type="button"
-                      className="admin-icon-button"
+                      className="org-icon-btn"
                       aria-label={`Move ${WIDGET_LABELS[widgetId]} up`}
                       disabled={idx === 0}
                       onClick={() => moveWidget(widgetId, -1)}
                     >
-                      <ArrowUp size={13} />
+                      <ArrowUp size={14} />
                     </button>
                     <button
                       type="button"
-                      className="admin-icon-button"
+                      className="org-icon-btn"
                       aria-label={`Move ${WIDGET_LABELS[widgetId]} down`}
                       disabled={idx === prefs.order.length - 1}
                       onClick={() => moveWidget(widgetId, 1)}
                     >
-                      <ArrowDown size={13} />
+                      <ArrowDown size={14} />
                     </button>
                     <button
                       type="button"
-                      className="admin-secondary-button"
+                      className="org-btn"
                       onClick={() => toggleWidget(widgetId)}
                     >
                       {isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-                      {isHidden ? 'Show' : 'Hide'}
+                      <span>{isHidden ? 'Show' : 'Hide'}</span>
                     </button>
                   </div>
                 </div>
@@ -377,20 +394,22 @@ export function OrganiserDashboardPage() {
       )}
 
       {error && (
-        <div className="admin-alert" role="alert">
+        <div className="org-alert" role="alert">
           <span>{error}</span>
-          <button type="button" className="admin-inline-retry" onClick={() => loadDashboard()}>
-            <RefreshCw size={13} /> Retry
+          <button type="button" className="org-btn" onClick={() => loadDashboard()}>
+            <RefreshCw size={13} aria-hidden="true" /> Retry
           </button>
         </div>
       )}
 
       {loading ? (
-        <div className="admin-skeleton-list" role="status" aria-label="Loading dashboard">
-          {Array.from({ length: 4 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+        <div className="org-skeleton-stack" role="status" aria-label="Loading dashboard">
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
+          <div className="org-skeleton" />
         </div>
       ) : (
-        <div className="organiser-widgets-stack">
+        <div className="org-sections-stack">
           {prefs.order.map((widgetId) => renderWidget(widgetId))}
         </div>
       )}
