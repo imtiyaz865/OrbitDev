@@ -256,6 +256,8 @@ export function AdminEventEditorPage() {
   const [venues, setVenues] = useState([])
   const [venuesLoading, setVenuesLoading] = useState(true)
   const [changes, setChanges] = useState([])
+  const [attendanceForm, setAttendanceForm] = useState({ actual_attendance: '', registrations_count: '' })
+  const [savingAttendance, setSavingAttendance] = useState(false)
   const submissionLock = useRef(false)
   const bannerUploadInputRef = useRef(null)
   const isNew = id === 'new'
@@ -825,6 +827,71 @@ export function AdminEventEditorPage() {
               <FieldOrigin field="registration_status" provenance={event.field_provenance?.registration_status} />
             </label>
             <label className="admin-field">Registration deadline<input type="datetime-local" value={isoToZonedInput(event.registration_deadline, INDIA_TIME_ZONE)} onChange={(inputEvent) => updateField('registration_deadline', inputEvent.target.value)} /></label>
+          </div>
+        </details>
+
+        <details className="editor-disclosure">
+          <summary>Attendance &amp; registrations (private)</summary>
+          <div className="editor-disclosure-content editor-field-grid">
+            <label className="admin-field">
+              <span>Actual attendance <span className="admin-field-optional">(leave blank if not recorded)</span></span>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                disabled={isNew || savingAttendance}
+                value={attendanceForm.actual_attendance}
+                placeholder={event.actual_attendance != null ? String(event.actual_attendance) : 'Not recorded'}
+                onChange={(e) => setAttendanceForm((prev) => ({ ...prev, actual_attendance: e.target.value }))}
+              />
+            </label>
+            <label className="admin-field">
+              <span>Registrations count <span className="admin-field-optional">(stored separately)</span></span>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                disabled={isNew || savingAttendance}
+                value={attendanceForm.registrations_count}
+                placeholder={event.registrations_count != null ? String(event.registrations_count) : 'Not recorded'}
+                onChange={(e) => setAttendanceForm((prev) => ({ ...prev, registrations_count: e.target.value }))}
+              />
+            </label>
+            <div className="editor-field-full" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                type="button"
+                className="admin-secondary-button"
+                disabled={isNew || savingAttendance}
+                onClick={async () => {
+                  if (!event?.id || isNew) return
+                  setSavingAttendance(true)
+                  try {
+                    const actualVal = attendanceForm.actual_attendance === '' ? null : Number(attendanceForm.actual_attendance)
+                    const regVal = attendanceForm.registrations_count === '' ? null : Number(attendanceForm.registrations_count)
+                    const saved = await adminApi.updateEventAttendance(event.id, {
+                      actual_attendance: actualVal,
+                      registrations_count: regVal,
+                    })
+                    setEvent((prev) => ({
+                      ...prev,
+                      actual_attendance: saved?.actual_attendance ?? null,
+                      registrations_count: saved?.registrations_count ?? null,
+                    }))
+                    toast.success('Attendance saved.')
+                  } catch (err) {
+                    toast.error(err.message || 'Could not save attendance.')
+                  } finally {
+                    setSavingAttendance(false)
+                  }
+                }}
+              >
+                {savingAttendance ? 'Saving…' : 'Save attendance'}
+              </button>
+              <span className="admin-muted" style={{ fontSize: 12 }}>
+                Current: {event.actual_attendance != null ? `${event.actual_attendance} attended` : 'Not recorded'}
+                {event.registrations_count != null ? ` · ${event.registrations_count} registered` : ''}
+              </span>
+            </div>
           </div>
         </details>
 

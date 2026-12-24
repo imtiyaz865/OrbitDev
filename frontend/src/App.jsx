@@ -28,6 +28,12 @@ const AdminImportPage = lazy(() => import("./pages/admin/AdminImportPage.jsx").t
 const AdminEventEditorPage = lazy(() => import("./pages/admin/AdminEventEditorPage.jsx").then((module) => ({ default: module.AdminEventEditorPage })));
 const AdminSettingsPage = lazy(() => import("./pages/admin/AdminSettingsPage.jsx").then((module) => ({ default: module.AdminSettingsPage })));
 const AdminWeeklyUpdatePage = lazy(() => import("./pages/admin/AdminWeeklyUpdatePage.jsx").then((module) => ({ default: module.AdminWeeklyUpdatePage })));
+const OrganiserLoginPage = lazy(() => import("./pages/organiser/OrganiserLoginPage.jsx").then((module) => ({ default: module.OrganiserLoginPage })));
+const OrganiserLayout = lazy(() => import("./pages/organiser/OrganiserLayout.jsx").then((module) => ({ default: module.OrganiserLayout })));
+const OrganiserDashboardPage = lazy(() => import("./pages/organiser/OrganiserDashboardPage.jsx").then((module) => ({ default: module.OrganiserDashboardPage })));
+const OrganiserVenuesPage = lazy(() => import("./pages/organiser/OrganiserVenuesPage.jsx").then((module) => ({ default: module.OrganiserVenuesPage })));
+const OrganiserEventsPage = lazy(() => import("./pages/organiser/OrganiserEventsPage.jsx").then((module) => ({ default: module.OrganiserEventsPage })));
+const OrganiserSponsorsPage = lazy(() => import("./pages/organiser/OrganiserSponsorsPage.jsx").then((module) => ({ default: module.OrganiserSponsorsPage })));
 const ResetPassword = lazy(() => import("./pages/ResetPassword.jsx"));
 
 function RouteLoading() {
@@ -65,6 +71,14 @@ export default function App() {
               <Route path="import" element={<AdminImportPage />} />
               <Route path="settings" element={<AdminSettingsPage />} />
               <Route path="events/:id/edit" element={<AdminEventEditorPage />} />
+            </Route>
+            <Route path="/organiser/login" element={<OrganiserLoginPage />} />
+            <Route path="/organiser" element={<OrganiserLayout />}>
+              <Route index element={<OrganiserDashboardPage />} />
+              <Route path="dashboard" element={<OrganiserDashboardPage />} />
+              <Route path="venues" element={<OrganiserVenuesPage />} />
+              <Route path="events" element={<OrganiserEventsPage />} />
+              <Route path="sponsors" element={<OrganiserSponsorsPage />} />
             </Route>
             <Route path="/reset-password" element={<ResetPassword />} />
           </Routes>

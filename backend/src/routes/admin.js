@@ -43,6 +43,7 @@ import {
   generateOrganiserPassword,
   hashPassword,
 } from '../services/organiserAuthService.js'
+import { eventAttendanceSchema } from '../services/organiserDataService.js'
 import {
   EVENT_IMAGE_COLUMNS,
   MAX_MANUAL_UPLOAD_BYTES,
@@ -510,9 +511,63 @@ async function fetchAdminEventById(supabase, id) {
 
 adminRouter.get('/events/:id', async (request, response) => {
   try {
-    const { data, error } = await fetchAdminEventById(getSupabase(), request.params.id)
+    const supabase = getSupabase()
+    const { data, error } = await fetchAdminEventById(supabase, request.params.id)
     if (error) throw error
     if (!data) return response.status(404).json({ error: { message: 'Event not found.' } })
+
+    let actualAttendance = null
+    let registrationsCount = null
+    const { data: attRow, error: attError } = await supabase
+      .from('event_attendance')
+      .select('actual_attendance,registrations_count')
+      .eq('event_id', data.id)
+      .maybeSingle()
+    if (!attError && attRow) {
+      actualAttendance = attRow.actual_attendance ?? null
+      registrationsCount = attRow.registrations_count ?? null
+    }
+
+    return response.json({
+      data: {
+        ...data,
+        actual_attendance: actualAttendance,
+        registrations_count: registrationsCount,
+      },
+    })
+  } catch (error) {
+    return sendError(response, error)
+  }
+})
+
+adminRouter.put('/events/:id/attendance', async (request, response) => {
+  try {
+    const parsed = eventAttendanceSchema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+    const supabase = getSupabase()
+    const { data: ev, error: evErr } = await supabase
+      .from('events')
+      .select('id')
+      .eq('id', request.params.id)
+      .is('deleted_at', null)
+      .maybeSingle()
+    if (evErr) throw evErr
+    if (!ev) return response.status(404).json({ error: { message: 'Event not found.' } })
+
+    const { data, error } = await supabase
+      .from('event_attendance')
+      .upsert({
+        event_id: ev.id,
+        actual_attendance: parsed.data.actual_attendance ?? null,
+        registrations_count: parsed.data.registrations_count ?? null,
+        updated_at: new Date().toISOString(),
+        updated_by: request.owner?.id || null,
+      }, { onConflict: 'event_id' })
+      .select('event_id,actual_attendance,registrations_count,updated_at')
+      .single()
+    if (error) throw error
     return response.json({ data })
   } catch (error) {
     return sendError(response, error)

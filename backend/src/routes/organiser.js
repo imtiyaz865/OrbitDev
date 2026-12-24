@@ -9,6 +9,13 @@ import {
   signOrganiserToken,
   verifyPassword,
 } from '../services/organiserAuthService.js'
+import {
+  getCommunityPastSponsors,
+  getOrganiserDashboard,
+  listOrganiserUpcomingEvents,
+  serializeOrganiserVenue,
+} from '../services/organiserDataService.js'
+import { listVenuesWithStats, parseVenueListQuery } from '../services/venueService.js'
 import { getSupabase } from '../services/supabase.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 
@@ -181,4 +188,42 @@ organiserRouter.get('/me', asyncHandler(requireOrganiser), asyncHandler(async (r
       community_slug: community?.slug || null,
     },
   })
+}))
+
+organiserRouter.use(['/dashboard', '/venues', '/events', '/sponsors', '/me'], (request, response, next) => {
+  if (request.method === 'GET' || request.method === 'HEAD') return next()
+  return response.status(405).json({ error: { message: 'Organiser routes are read-only.' } })
+})
+
+organiserRouter.get('/dashboard', asyncHandler(requireOrganiser), asyncHandler(async (request, response) => {
+  const data = await getOrganiserDashboard(getSupabase(), request.organiser.community_id)
+  return response.json({ data })
+}))
+
+organiserRouter.get('/venues', asyncHandler(requireOrganiser), asyncHandler(async (request, response) => {
+  const parsed = parseVenueListQuery({
+    ...request.query,
+    page: request.query.page ?? '1',
+    page_size: request.query.page_size ?? '20',
+  })
+  if (parsed.error) {
+    return response.status(400).json({ error: { message: parsed.error } })
+  }
+  const result = await listVenuesWithStats(getSupabase(), parsed)
+  return response.json({
+    data: (result.data || []).map(serializeOrganiserVenue),
+    pagination: result.pagination,
+  })
+}))
+
+organiserRouter.get('/events', asyncHandler(requireOrganiser), asyncHandler(async (_request, response) => {
+  const data = await listOrganiserUpcomingEvents(getSupabase())
+  return response.json({ data })
+}))
+
+organiserRouter.get('/sponsors', asyncHandler(requireOrganiser), asyncHandler(async (request, response) => {
+  const search = typeof request.query.search === 'string' ? request.query.search.trim().slice(0, 200) : ''
+  const industry = typeof request.query.industry === 'string' ? request.query.industry.trim().slice(0, 120) : ''
+  const result = await getCommunityPastSponsors(getSupabase(), request.organiser.community_id, { search, industry })
+  return response.json(result)
 }))

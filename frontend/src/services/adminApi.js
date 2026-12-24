@@ -194,4 +194,8 @@ export const adminApi = {
     method: 'PATCH',
     body: JSON.stringify({ is_active: isActive }),
   }),
+  updateEventAttendance: (eventId, payload) => request(`/admin/events/${encodeURIComponent(eventId)}/attendance`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  }),
 }
