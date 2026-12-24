@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Download, LoaderCircle, Mail, Moon, RefreshCw, Sun } from 'lucide-react'
 import { useTheme } from '../../hooks/ThemeContext.jsx'
+import { OrganiserAccessSection } from '../../components/admin/OrganiserAccessSection.jsx'
 import { adminApi } from '../../services/adminApi.js'
 
 export function AdminSettingsPage() {
@@ -221,6 +222,7 @@ export function AdminSettingsPage() {
           {busy === 'snapshot' ? 'Rebuilding…' : 'Rebuild public data'}
         </button>
       </section>
+      <OrganiserAccessSection />
     </div>
   )
 }

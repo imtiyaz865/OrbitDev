@@ -187,4 +187,11 @@ export const adminApi = {
   deleteSponsorship: (sponsorshipId) => request(`/admin/sponsorships/${encodeURIComponent(sponsorshipId)}`, {
     method: 'DELETE',
   }),
+  getOrganisers: (signal) => request('/admin/organisers', { signal }),
+  createOrganiser: (payload) => request('/admin/organisers', { method: 'POST', body: JSON.stringify(payload) }),
+  resetOrganiserPassword: (id) => request(`/admin/organisers/${encodeURIComponent(id)}/reset-password`, { method: 'POST' }),
+  setOrganiserStatus: (id, isActive) => request(`/admin/organisers/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_active: isActive }),
+  }),
 }

@@ -7350,3 +7350,101 @@ img.library-event-image.is-loading {
     justify-content: flex-end;
   }
 }
+
+
+/* Phase 3: Organiser Access settings section */
+.organiser-access-section {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+}
+
+.organiser-onetime-box {
+  padding: 12px 14px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 8px;
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.organiser-onetime-copy {
+  display: grid;
+  gap: 8px;
+}
+
+.organiser-onetime-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fbbf24;
+  font-size: 13px;
+}
+
+.organiser-onetime-password-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.organiser-onetime-password {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 13.5px;
+  letter-spacing: 0.03em;
+  user-select: all;
+}
+
+.organiser-create-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.organiser-account-list {
+  display: grid;
+  gap: 8px;
+}
+
+.organiser-account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.organiser-account-info {
+  display: grid;
+  gap: 3px;
+}
+
+.organiser-account-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.organiser-account-info small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.organiser-account-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .organiser-create-form {
+    grid-template-columns: 1fr;
+  }
+}

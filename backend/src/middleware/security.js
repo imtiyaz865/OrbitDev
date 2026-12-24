@@ -191,6 +191,15 @@ export function createSecurityLimiters() {
       delayStepMs: 100,
       maxDelayMs: 1_000,
     }),
+    organiserLogin: createTierRateLimit({
+      name: 'organiser_login',
+      windowMs: LOGIN_WINDOW_MS,
+      limit: 25,
+      delayAfter: 5,
+      delayStepMs: 250,
+      maxDelayMs: 1_500,
+      message: 'Too many sign-in attempts from this network. Try again shortly.',
+    }),
   }
 }
 

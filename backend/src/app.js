@@ -8,6 +8,7 @@ import { collaborationsRouter } from './routes/collaborations.js'
 import { adminRouter } from './routes/admin.js'
 import { cronRouter } from './routes/cron.js'
 import { authRouter } from './routes/auth.js'
+import { organiserRouter } from './routes/organiser.js'
 import {
   createSecurityLimiters,
   parseTrustProxy,
@@ -147,6 +148,9 @@ export function createApp() {
 
   app.use('/api/auth/login', ...limiters.adminLogin)
   app.use('/api/auth', authRouter)
+
+  app.use('/api/organiser/login', ...limiters.organiserLogin)
+  app.use('/api/organiser', organiserRouter)
 
   app.use('/api/events', ...limiters.publicRead, ...whenQueryHasSearch(limiters.searchHeavy), eventsRouter)
   app.use('/api/communities/:slug', ...limiters.searchHeavy)

@@ -40,6 +40,10 @@ import {
   sponsorshipSchema,
 } from '../services/sponsorService.js'
 import {
+  generateOrganiserPassword,
+  hashPassword,
+} from '../services/organiserAuthService.js'
+import {
   EVENT_IMAGE_COLUMNS,
   MAX_MANUAL_UPLOAD_BYTES,
   applyEventImageResult,
@@ -107,7 +111,9 @@ adminRouter.param('id', (request, response, next, id) => {
           ? 'Sponsor ID'
           : request.path.startsWith('/sponsorships/')
             ? 'Sponsorship ID'
-            : 'Event ID'
+            : request.path.startsWith('/organisers/')
+              ? 'Organiser ID'
+              : 'Event ID'
     return response.status(400).json({ error: { message: `${entity} must be a valid UUID.` } })
   }
   return next()
@@ -1839,5 +1845,168 @@ adminRouter.delete('/sponsorships/:id', async (request, response) => {
     return response.json({ data: { deleted: true, id: data.id } })
   } catch (error) {
     return sendSponsorError(response, error)
+  }
+})
+
+// --- Super Admin: Organiser Access Management ---
+
+const createOrganiserSchema = z.object({
+  community_id: z.string().uuid('Select a valid community.'),
+  username: z.string().trim().min(3, 'Username must be at least 3 characters.').max(64)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain only letters, numbers, dots, underscores, and hyphens.'),
+})
+
+const organiserStatusSchema = z.object({
+  is_active: z.boolean(),
+})
+
+function sendOrganiserAdminError(response, error, fallback = 'Could not complete organiser account action.') {
+  console.error('[admin][organisers] Error:', {
+    code: error?.code || null,
+    message: error?.message || String(error),
+  })
+  if (error?.code === '23505') {
+    return response.status(409).json({ error: { message: 'An organiser account with that username already exists.' } })
+  }
+  if (error?.code === '23503') {
+    return response.status(400).json({ error: { message: 'Selected community does not exist.' } })
+  }
+  const detail = ['42P01', '42703', 'PGRST204'].includes(error?.code)
+    ? 'Run pending database migrations in Supabase (015_organiser_accounts.sql).'
+    : error?.message || fallback
+  return response.status(500).json({ error: { message: detail } })
+}
+
+adminRouter.get('/organisers', async (_request, response) => {
+  try {
+    const supabase = getSupabase()
+    const [{ data: accounts, error }, { data: communities, error: commError }] = await Promise.all([
+      supabase
+        .from('organiser_accounts')
+        .select('id,community_id,username,is_active,last_login_at,created_at,updated_at')
+        .order('created_at', { ascending: false }),
+      supabase.from('communities').select('id,name,slug').order('name', { ascending: true }),
+    ])
+    if (error) throw error
+    if (commError) throw commError
+
+    const commMap = new Map((communities || []).map((c) => [c.id, c]))
+    const data = (accounts || []).map((acc) => ({
+      ...acc,
+      community_name: commMap.get(acc.community_id)?.name || 'Unknown community',
+    }))
+    return response.json({ data })
+  } catch (error) {
+    return sendOrganiserAdminError(response, error)
+  }
+})
+
+adminRouter.post('/organisers', async (request, response) => {
+  try {
+    const parsed = createOrganiserSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: parsed.error.issues.map((i) => i.message).join(' ') } })
+    }
+
+    const generatedPassword = generateOrganiserPassword(20)
+    const passwordHash = await hashPassword(generatedPassword)
+    const now = new Date().toISOString()
+
+    const { data, error } = await getSupabase()
+      .from('organiser_accounts')
+      .insert({
+        community_id: parsed.data.community_id,
+        username: parsed.data.username.trim().toLowerCase(),
+        password_hash: passwordHash,
+        is_active: true,
+        token_version: 1,
+        created_at: now,
+        updated_at: now,
+      })
+      .select('id,community_id,username,is_active,last_login_at,created_at,updated_at')
+      .single()
+    if (error) throw error
+
+    return response.status(201).json({
+      data: {
+        account: data,
+        generated_password: generatedPassword,
+      },
+    })
+  } catch (error) {
+    return sendOrganiserAdminError(response, error)
+  }
+})
+
+adminRouter.post('/organisers/:id/reset-password', async (request, response) => {
+  try {
+    const supabase = getSupabase()
+    const { data: current, error: readError } = await supabase
+      .from('organiser_accounts')
+      .select('id,token_version')
+      .eq('id', request.params.id)
+      .maybeSingle()
+    if (readError) throw readError
+    if (!current) return response.status(404).json({ error: { message: 'Organiser account not found.' } })
+
+    const generatedPassword = generateOrganiserPassword(20)
+    const passwordHash = await hashPassword(generatedPassword)
+    const now = new Date().toISOString()
+
+    const { data, error } = await supabase
+      .from('organiser_accounts')
+      .update({
+        password_hash: passwordHash,
+        token_version: (current.token_version || 1) + 1,
+        updated_at: now,
+      })
+      .eq('id', current.id)
+      .select('id,community_id,username,is_active,last_login_at,created_at,updated_at')
+      .single()
+    if (error) throw error
+
+    return response.json({
+      data: {
+        account: data,
+        generated_password: generatedPassword,
+      },
+    })
+  } catch (error) {
+    return sendOrganiserAdminError(response, error)
+  }
+})
+
+adminRouter.patch('/organisers/:id/status', async (request, response) => {
+  try {
+    const parsed = organiserStatusSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return response.status(400).json({ error: { message: 'Provide is_active as true or false.' } })
+    }
+
+    const supabase = getSupabase()
+    const { data: current, error: readError } = await supabase
+      .from('organiser_accounts')
+      .select('id,token_version')
+      .eq('id', request.params.id)
+      .maybeSingle()
+    if (readError) throw readError
+    if (!current) return response.status(404).json({ error: { message: 'Organiser account not found.' } })
+
+    const nextVersion = parsed.data.is_active ? current.token_version : (current.token_version || 1) + 1
+    const { data, error } = await supabase
+      .from('organiser_accounts')
+      .update({
+        is_active: parsed.data.is_active,
+        token_version: nextVersion,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', current.id)
+      .select('id,community_id,username,is_active,last_login_at,created_at,updated_at')
+      .single()
+    if (error) throw error
+
+    return response.json({ data })
+  } catch (error) {
+    return sendOrganiserAdminError(response, error)
   }
 })
