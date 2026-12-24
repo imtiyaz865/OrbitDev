@@ -25,6 +25,7 @@ import {
   deduplicateAliases,
   getUnmatchedVenueGroups,
   listVenuesWithStats,
+  parseVenueListQuery,
   venueLinkSchema,
   venueMergeSchema,
   venueSchema,
@@ -1113,19 +1114,23 @@ function sendVenueError(response, error, fallback = 'Could not complete venue ac
   if (error?.code === '23505') {
     return response.status(409).json({ error: { message: 'A venue with that name already exists.' } })
   }
+  if (error?.code === '23514') {
+    return response.status(400).json({ error: { message: 'One or more venue fields use an unsupported option or invalid value.' } })
+  }
   const detail = ['42P01', '42703', 'PGRST204'].includes(error?.code)
-    ? 'Run pending database migrations in Supabase (010_venues.sql).'
+    ? 'Run pending database migrations in Supabase (010_venues.sql, 013_venue_filters.sql).'
     : error?.message || fallback
   return response.status(500).json({ error: { message: detail } })
 }
 
 adminRouter.get('/venues', async (request, response) => {
   try {
-    const sort = ['name', 'events', 'upcoming', 'last'].includes(request.query.sort) ? request.query.sort : 'name'
-    const order = request.query.order === 'desc' ? 'desc' : 'asc'
-    const search = typeof request.query.search === 'string' ? request.query.search.trim().slice(0, 200) : ''
-    const data = await listVenuesWithStats(getSupabase(), { sort, order, search })
-    return response.json({ data })
+    const parsed = parseVenueListQuery(request.query)
+    if (parsed.error) {
+      return response.status(400).json({ error: { message: parsed.error } })
+    }
+    const result = await listVenuesWithStats(getSupabase(), parsed)
+    return response.json(result)
   } catch (error) {
     return sendVenueError(response, error)
   }
