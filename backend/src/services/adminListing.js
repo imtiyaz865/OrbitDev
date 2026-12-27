@@ -53,15 +53,28 @@ export const ADMIN_EVENT_DETAIL_COLUMNS = [
 export const RECOVERY_PERIOD_MS = 30 * 24 * 60 * 60 * 1000
 
 export const EVENT_STATUSES = ['draft', 'published', 'archived']
-export const SORT_OPTIONS = ['updated', 'date', 'name']
+export const SORT_OPTIONS = [
+  'upcoming',
+  'date_desc',
+  'date_asc',
+  'created',
+  'updated',
+  'name_asc',
+  'name_desc',
+  'organiser_asc',
+  // Legacy values kept for backwards compatibility
+  'date',
+  'name',
+]
 export const SORT_DIRECTIONS = ['asc', 'desc']
+export const WHEN_OPTIONS = ['upcoming', 'weekend', 'next_30_days', 'past']
 
 const MAX_SEARCH_LENGTH = 200
 const MAX_PAGE = 1000
 
 /**
- * Validates list query parameters. Unknown status, sort or direction values are
- * rejected with a message rather than silently ignored. Paging stays lenient
+ * Validates list query parameters. Unknown status, sort, direction or when values
+ * are rejected with a message rather than silently ignored. Paging stays lenient
  * (clamped) to match the previous behaviour.
  */
 export function listParams(query = {}) {
@@ -69,9 +82,11 @@ export function listParams(query = {}) {
   const status = value('status')
   const sort = value('sort') || 'updated'
   const direction = value('direction') || 'desc'
+  const when = value('when')
   if (status && !EVENT_STATUSES.includes(status)) return { error: `Status must be one of: ${EVENT_STATUSES.join(', ')}.` }
   if (!SORT_OPTIONS.includes(sort)) return { error: `Sort must be one of: ${SORT_OPTIONS.join(', ')}.` }
   if (!SORT_DIRECTIONS.includes(direction)) return { error: 'Direction must be asc or desc.' }
+  if (when && !WHEN_OPTIONS.includes(when)) return { error: `When must be one of: ${WHEN_OPTIONS.join(', ')}.` }
   const search = value('search').replace(/[%_\\]/g, '').slice(0, MAX_SEARCH_LENGTH)
   const date = value('date')
   if (date && !isCalendarDate(date)) return { error: 'Date must be a valid YYYY-MM-DD calendar date.' }
@@ -81,6 +96,7 @@ export function listParams(query = {}) {
   }
   const result = {
     date,
+    when,
     page: Math.min(MAX_PAGE, Math.max(1, Math.floor(Number(query.page)) || 1)),
     pageSize: Math.min(100, Math.max(1, Math.floor(Number(query.page_size)) || 20)),
     status,
@@ -90,6 +106,71 @@ export function listParams(query = {}) {
   }
   if (needsReviewParam) result.needsReview = needsReviewParam === 'true'
   return result
+}
+
+function addCalendarDays(dateStr, days) {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  const dt = new Date(Date.UTC(year, month - 1, day + days))
+  return dt.toISOString().slice(0, 10)
+}
+
+/**
+ * Returns the inclusive YYYY-MM-DD date range for a `when` filter in Asia/Kolkata.
+ * Returns null if `when` is empty.
+ */
+export function whenDateRange(when, now = new Date()) {
+  if (!when) return null
+  const today = indiaToday(now)
+  if (when === 'upcoming') {
+    return { fromDate: today, toDate: null }
+  }
+  if (when === 'past') {
+    return { fromDate: null, toDate: addCalendarDays(today, -1) }
+  }
+  if (when === 'next_30_days') {
+    return { fromDate: today, toDate: addCalendarDays(today, 30) }
+  }
+  if (when === 'weekend') {
+    const [year, month, day] = today.split('-').map(Number)
+    const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay() // 0=Sun .. 6=Sat
+    if (dow === 0) return { fromDate: today, toDate: today }
+    if (dow === 6) return { fromDate: today, toDate: addCalendarDays(today, 1) }
+    const saturday = addCalendarDays(today, 6 - dow)
+    return { fromDate: saturday, toDate: addCalendarDays(saturday, 1) }
+  }
+  return null
+}
+
+/**
+ * Resolves a sort + legacy direction pair to a PostgREST ordering descriptor.
+ * `upcoming` uses the two-phase split query (future asc, then past desc, then null last).
+ */
+export function resolveEventSort(sort, direction = 'desc', hasSingleDate = false) {
+  if (sort === 'upcoming' || (sort === 'date' && direction === 'asc')) {
+    if (hasSingleDate) {
+      return { mode: 'single', column: 'start_date', ascending: true, includeTime: true }
+    }
+    return { mode: 'upcoming' }
+  }
+  if (sort === 'date_desc' || (sort === 'date' && direction === 'desc')) {
+    return { mode: 'single', column: 'start_date', ascending: false, includeTime: true }
+  }
+  if (sort === 'date_asc') {
+    return { mode: 'single', column: 'start_date', ascending: true, includeTime: true }
+  }
+  if (sort === 'created') {
+    return { mode: 'single', column: 'created_at', ascending: false, includeTime: false }
+  }
+  if (sort === 'name_asc' || (sort === 'name' && direction === 'asc')) {
+    return { mode: 'single', column: 'name', ascending: true, includeTime: false }
+  }
+  if (sort === 'name_desc' || (sort === 'name' && direction === 'desc')) {
+    return { mode: 'single', column: 'name', ascending: false, includeTime: false }
+  }
+  if (sort === 'organiser_asc') {
+    return { mode: 'single', column: 'organizer_name', ascending: true, includeTime: false }
+  }
+  return { mode: 'single', column: 'updated_at', ascending: direction === 'asc', includeTime: false }
 }
 
 function isCalendarDate(value) {

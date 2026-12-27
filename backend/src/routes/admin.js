@@ -79,7 +79,9 @@ import {
   indiaDayFilter,
   indiaToday,
   listParams,
+  resolveEventSort,
   splitRange,
+  whenDateRange,
 } from '../services/adminListing.js'
 
 export const adminRouter = Router()
@@ -409,22 +411,47 @@ adminRouter.get('/events', async (request, response) => {
   try {
     const params = listParams(request.query)
     if (params.error) return response.status(400).json({ error: { message: params.error } })
-    const { page, pageSize, status, search, sort, direction, date, needsReview } = params
+    const { page, pageSize, status, search, sort, direction, date, when, needsReview } = params
     const from = (page - 1) * pageSize
     const to = from + pageSize - 1
     const supabase = getSupabase()
+    const whenRange = date ? null : whenDateRange(when)
+    const cutoff = new Date(Date.now() - RECOVERY_PERIOD_MS).toISOString()
+
     const base = (columns, options) => {
       let query = supabase.from('events').select(columns, options).is('deleted_at', null)
       if (status) query = query.eq('status', status)
       if (typeof needsReview === 'boolean') query = query.eq('needs_review', needsReview)
       if (search) query = query.ilike('name', `%${search}%`)
       if (date) query = query.or(indiaDayFilter(date))
+      if (whenRange?.fromDate) query = query.gte('start_date', whenRange.fromDate)
+      if (whenRange?.toDate) query = query.lte('start_date', whenRange.toDate)
       return query
     }
 
+    const fetchCounts = async () => {
+      const [allRes, publishedRes, draftRes, reviewRes, deletedRes] = await Promise.all([
+        supabase.from('events').select('id', { count: 'exact', head: true }).is('deleted_at', null),
+        supabase.from('events').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('status', 'published'),
+        supabase.from('events').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('status', 'draft'),
+        supabase.from('events').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('needs_review', true),
+        supabase.from('events').select('id', { count: 'exact', head: true }).not('deleted_at', 'is', null).gte('deleted_at', cutoff),
+      ])
+      return {
+        all: allRes.error ? 0 : (allRes.count || 0),
+        published: publishedRes.error ? 0 : (publishedRes.count || 0),
+        draft: draftRes.error ? 0 : (draftRes.count || 0),
+        needs_review: reviewRes.error ? 0 : (reviewRes.count || 0),
+        deleted: deletedRes.error ? 0 : (deletedRes.count || 0),
+      }
+    }
+
+    const resolvedSort = resolveEventSort(sort, direction, Boolean(date))
+    const countsPromise = fetchCounts()
+
     // With a single-day filter there is nothing to split into upcoming/past, so the
     // plain ordering below applies (by time of day for the date sort).
-    if (sort === 'date' && direction === 'asc' && !date) {
+    if (resolvedSort.mode === 'upcoming') {
       // "Upcoming first": events from today onwards in Hyderabad, soonest first; then past
       // events, most recent first; then events without a date. Paged across both groups.
       const today = indiaToday()
@@ -439,10 +466,10 @@ adminRouter.get('/events', async (request, response) => {
         const ranges = splitRange(from, to, upcomingCount.count || 0)
         const [upcomingRows, pastRows] = await Promise.all([
           ranges.upcoming
-            ? upcoming().order('start_date', { ascending: true }).order('start_time', { ascending: true, nullsFirst: false }).order('id').range(...ranges.upcoming)
+            ? upcoming().order('start_date', { ascending: true }).order('start_time', { ascending: true, nullsFirst: false }).order('id', { ascending: true }).range(...ranges.upcoming)
             : { data: [] },
           ranges.past
-            ? past().order('start_date', { ascending: false, nullsFirst: false }).order('start_time', { ascending: false, nullsFirst: false }).order('id').range(...ranges.past)
+            ? past().order('start_date', { ascending: false, nullsFirst: false }).order('start_time', { ascending: false, nullsFirst: false }).order('id', { ascending: true }).range(...ranges.past)
             : { data: [] },
         ])
         for (const result of [upcomingRows, pastRows]) if (result.error) return { error: result.error }
@@ -454,22 +481,25 @@ adminRouter.get('/events', async (request, response) => {
         splitResult = await runSplitQuery(BASE_LIST_COLUMNS)
       }
       if (splitResult.error) throw splitResult.error
-      return response.json({ data: splitResult.data })
+      const counts = await countsPromise
+      return response.json({ data: { ...splitResult.data, counts } })
     }
 
-    const sortColumns = { updated: 'updated_at', date: 'start_date', name: 'name' }
     const runListQuery = (cols) => {
       let listQuery = base(cols, { count: 'exact' })
-        .order(sortColumns[sort], { ascending: direction === 'asc', nullsFirst: false })
-      if (sort === 'date') listQuery = listQuery.order('start_time', { ascending: direction === 'asc', nullsFirst: false })
-      return listQuery.order('id').range(from, to)
+        .order(resolvedSort.column, { ascending: resolvedSort.ascending, nullsFirst: false })
+      if (resolvedSort.includeTime) {
+        listQuery = listQuery.order('start_time', { ascending: resolvedSort.ascending, nullsFirst: false })
+      }
+      return listQuery.order('id', { ascending: true }).range(from, to)
     }
     let { data, error, count } = await runListQuery(LIST_COLUMNS)
     if (error && isMissingImageColumnError(error)) {
       ;({ data, error, count } = await runListQuery(BASE_LIST_COLUMNS))
     }
     if (error) throw error
-    return response.json({ data: { events: data || [], total: count || 0, page, page_size: pageSize } })
+    const counts = await countsPromise
+    return response.json({ data: { events: data || [], total: count || 0, page, page_size: pageSize, counts } })
   } catch (error) {
     return sendError(response, error)
   }
@@ -1010,8 +1040,16 @@ adminRouter.get('/communities', async (request, response) => {
       ? request.query.search.trim().replace(/[%_\\]/g, '').slice(0, 200).toLowerCase()
       : ''
     const filter = typeof request.query.filter === 'string' ? request.query.filter.trim().toLowerCase() : 'all'
-    if (!['all', 'incomplete', 'complete'].includes(filter)) {
-      return response.status(400).json({ error: { message: 'Filter must be all, incomplete, or complete.' } })
+    if (!['all', 'incomplete', 'complete', 'no_type'].includes(filter)) {
+      return response.status(400).json({ error: { message: 'Filter must be all, incomplete, complete, or no_type.' } })
+    }
+    const audienceType = typeof request.query.audience_type === 'string' ? request.query.audience_type.trim().toLowerCase() : ''
+    if (audienceType && !['student', 'professional', 'not_set'].includes(audienceType)) {
+      return response.status(400).json({ error: { message: 'audience_type must be student, professional, or not_set.' } })
+    }
+    const sort = typeof request.query.sort === 'string' ? request.query.sort.trim().toLowerCase() : 'name_asc'
+    if (!['name_asc', 'name_desc', 'created', 'updated'].includes(sort)) {
+      return response.status(400).json({ error: { message: 'Sort must be name_asc, name_desc, created, or updated.' } })
     }
     const page = Math.min(1000, Math.max(1, Math.floor(Number(request.query.page)) || 1))
     const pageSize = Math.min(500, Math.max(1, Math.floor(Number(request.query.page_size)) || 100))
@@ -1027,6 +1065,7 @@ adminRouter.get('/communities', async (request, response) => {
       total: allRows.length,
       incomplete: allRows.filter(isCommunityIncomplete).length,
       complete: allRows.filter((row) => !isCommunityIncomplete(row)).length,
+      no_type: allRows.filter((row) => !row.audience_type).length,
     }
 
     let filtered = allRows
@@ -1039,6 +1078,29 @@ adminRouter.get('/communities', async (request, response) => {
     }
     if (filter === 'incomplete') filtered = filtered.filter(isCommunityIncomplete)
     else if (filter === 'complete') filtered = filtered.filter((row) => !isCommunityIncomplete(row))
+    else if (filter === 'no_type') filtered = filtered.filter((row) => !row.audience_type)
+
+    if (audienceType === 'not_set') filtered = filtered.filter((row) => !row.audience_type)
+    else if (audienceType === 'student' || audienceType === 'professional') {
+      filtered = filtered.filter((row) => row.audience_type === audienceType)
+    }
+
+    const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'en', { sensitivity: 'base' })
+    const byId = (a, b) => String(a.id || '').localeCompare(String(b.id || ''))
+    const byDateDesc = (key) => (a, b) => {
+      const aTime = a[key] ? Date.parse(a[key]) : null
+      const bTime = b[key] ? Date.parse(b[key]) : null
+      if (aTime === null && bTime === null) return byId(a, b)
+      if (aTime === null) return 1
+      if (bTime === null) return -1
+      return bTime - aTime || byId(a, b)
+    }
+    filtered = [...filtered].sort((a, b) => {
+      if (sort === 'name_desc') return -byName(a, b) || byId(a, b)
+      if (sort === 'created') return byDateDesc('created_at')(a, b)
+      if (sort === 'updated') return byDateDesc('updated_at')(a, b)
+      return byName(a, b) || byId(a, b)
+    })
 
     const total = filtered.length
     const from = (page - 1) * pageSize
