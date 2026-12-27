@@ -93,6 +93,8 @@ export function AdminEventsPage() {
   const [when, setWhen] = useState(() => (VALID_WHEN.has(searchParams.get('when') || '') ? (searchParams.get('when') || '') : ''))
   const [sort, setSort] = useState(() => (VALID_SORT.has(searchParams.get('sort') || '') ? searchParams.get('sort') : 'upcoming'))
   const [date, setDate] = useState(() => searchParams.get('date') || '')
+  const [missingVenue, setMissingVenue] = useState(() => searchParams.get('missing_venue') === 'true')
+  const [refreshFailing, setRefreshFailing] = useState(() => searchParams.get('refresh_failing') === 'true')
   const initialSearch = searchParams.get('search') || ''
   const [searchInput, setSearchInput] = useState(initialSearch)
   const [search, setSearch] = useState(initialSearch)
@@ -126,10 +128,12 @@ export function AdminEventsPage() {
     if (when) next.set('when', when)
     if (sort !== 'upcoming') next.set('sort', sort)
     if (date) next.set('date', date)
+    if (missingVenue) next.set('missing_venue', 'true')
+    if (refreshFailing) next.set('refresh_failing', 'true')
     if (search) next.set('search', search)
     if (page > 1) next.set('page', String(page))
     setSearchParams(next, { replace: true })
-  }, [tab, when, sort, date, search, page, setSearchParams])
+  }, [tab, when, sort, date, missingVenue, refreshFailing, search, page, setSearchParams])
 
   // Debounce search typing
   useEffect(() => {
@@ -175,6 +179,8 @@ export function AdminEventsPage() {
           sort,
           when,
           date,
+          missing_venue: missingVenue ? 'true' : '',
+          refresh_failing: refreshFailing ? 'true' : '',
         }, { signal })
     request
       .then((result) => {
@@ -193,7 +199,7 @@ export function AdminEventsPage() {
       .catch((err) => { if (!isAbort(err, signal)) setError(err.message) })
       .finally(() => { if (!signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [showDeleted, page, status, needsReview, search, sort, when, date, refreshKey])
+  }, [showDeleted, page, status, needsReview, search, sort, when, date, missingVenue, refreshFailing, refreshKey])
 
   // If landing directly on Deleted tab, fetch active counts once for tab badges
   useEffect(() => {
@@ -267,6 +273,8 @@ export function AdminEventsPage() {
     setSearch('')
     setWhen('')
     setDate('')
+    setMissingVenue(false)
+    setRefreshFailing(false)
     setSort('upcoming')
     setTab('all')
     setPage(1)
@@ -282,6 +290,8 @@ export function AdminEventsPage() {
     tab !== 'all' ||
     when ||
     date ||
+    missingVenue ||
+    refreshFailing ||
     sort !== 'upcoming'
   )
 

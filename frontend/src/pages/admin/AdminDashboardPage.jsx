@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, ArrowUpRight, Check, LoaderCircle, Plus, Ticket } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, LoaderCircle, Plus, Ticket } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { TimeField } from '../../components/TimeField.jsx'
 import { adminApi } from '../../services/adminApi.js'
@@ -132,6 +132,9 @@ function missingRequirements(fields) {
 export function AdminDashboardPage() {
   const [events, setEvents] = useState([])
   const [usage, setUsage] = useState(null)
+  const [attention, setAttention] = useState(null)
+  const [attentionLoading, setAttentionLoading] = useState(true)
+  const [attentionError, setAttentionError] = useState('')
   const [url, setUrl] = useState('')
   const [stage, setStage] = useState('')
   const [error, setError] = useState('')
@@ -152,10 +155,24 @@ export function AdminDashboardPage() {
     setEventsError('')
   }, [])
 
+  const loadAttention = useCallback(async () => {
+    setAttentionLoading(true)
+    setAttentionError('')
+    try {
+      const data = await adminApi.getDashboard()
+      setAttention(data?.needs_attention || null)
+    } catch (err) {
+      setAttentionError(err.message || 'Could not load attention counts.')
+    } finally {
+      setAttentionLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     refreshEvents().catch((err) => setEventsError(err.message))
+    loadAttention()
     adminApi.getUsage().then(setUsage).catch(() => {})
-  }, [refreshEvents])
+  }, [refreshEvents, loadAttention])
 
   function requireCorrections(extraction) {
     const fields = extraction.fields || {}
@@ -413,6 +430,83 @@ export function AdminDashboardPage() {
           {correction.warnings?.length > 0 && <ul className="correction-warnings">{correction.warnings.map(({ field, message }) => <li key={field}>{message}</li>)}</ul>}
           <button className="admin-primary-button" type="submit" disabled={Boolean(stage)}>{stage ? <LoaderCircle className="spin" size={15} /> : <ArrowUpRight size={15} />}{stage ? 'Publishing…' : 'Complete & publish'}</button>
         </form>}
+      </section>
+
+      <section className="attn-card" aria-label="Needs attention">
+        <div className="attn-header">
+          <h2>Needs attention</h2>
+        </div>
+        {attentionLoading ? (
+          <div className="attn-state" role="status">
+            <LoaderCircle className="spin" size={15} /> Loading checks…
+          </div>
+        ) : attentionError ? (
+          <div className="admin-alert attn-error" role="alert">
+            <span>{attentionError}</span>
+            <button type="button" className="admin-inline-retry" onClick={loadAttention}>Try again</button>
+          </div>
+        ) : (() => {
+          const rows = [
+            {
+              key: 'upcoming_no_venue',
+              label: 'Upcoming published events without a venue',
+              count: attention?.upcoming_no_venue ?? 0,
+              to: '/admin/events?tab=published&when=upcoming&missing_venue=true',
+            },
+            {
+              key: 'needs_review',
+              label: 'Events that need review',
+              count: attention?.needs_review ?? 0,
+              to: '/admin/events?tab=needs_review',
+            },
+            {
+              key: 'upcoming_drafts',
+              label: 'Upcoming draft events',
+              count: attention?.upcoming_drafts ?? 0,
+              to: '/admin/events?tab=draft&when=upcoming',
+            },
+            {
+              key: 'refresh_failing',
+              label: 'Upcoming events with failing refresh',
+              count: attention?.refresh_failing ?? 0,
+              to: '/admin/events?when=upcoming&refresh_failing=true',
+            },
+            {
+              key: 'unmatched_venues',
+              label: 'Venue names that need matching',
+              count: attention?.unmatched_venues ?? 0,
+              to: '/admin/venues?tab=unmatched',
+            },
+          ].filter((row) => row.count > 0)
+
+          if (rows.length === 0) {
+            return (
+              <div className="attn-clear">
+                <CheckCircle2 size={16} aria-hidden="true" />
+                <span>All clear</span>
+              </div>
+            )
+          }
+
+          return (
+            <ul className="attn-list">
+              {rows.map((row) => (
+                <li key={row.key}>
+                  <Link to={row.to} className="attn-row">
+                    <span className="attn-row-left">
+                      <AlertTriangle size={14} className="attn-icon" aria-hidden="true" />
+                      <span>{row.label}</span>
+                    </span>
+                    <span className="attn-row-right">
+                      <span className="attn-count vn-tabular">{row.count}</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )
+        })()}
       </section>
 
       <div className="admin-section-heading recent-heading"><div><h2>Recent events</h2></div><Link to="/admin/events" className="admin-inline-link">All events <ArrowRight size={14} /></Link></div>
