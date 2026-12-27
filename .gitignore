@@ -20,3 +20,4 @@ build/
 .vercel/
 .DS_Store
 **/.firecrawl-dry-run-cache.json
+.vite/
