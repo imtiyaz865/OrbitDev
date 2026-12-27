@@ -5,13 +5,16 @@ import {
   Check,
   ExternalLink,
   LoaderCircle,
+  MoreHorizontal,
   Pencil,
   Plus,
+  Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
 import { toast } from 'react-toastify'
+import { AdminMobileListRow } from '../../components/admin/AdminMobilePrimitives.jsx'
 import { adminApi } from '../../services/adminApi.js'
 import { formatCollaborationDate } from '../../data/collaborations.js'
 import { compressLogoToWebp, validateHttpUrl } from '../../utils/communityLogo.js'
@@ -96,6 +99,11 @@ export function AdminCollaborationsPage() {
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [mobileMenuId, setMobileMenuId] = useState(null)
+  const [desktopMenuId, setDesktopMenuId] = useState(null)
+  const [statusTab, setStatusTab] = useState('all')
+  const [searchInput, setSearchInput] = useState('')
+  const [reordering, setReordering] = useState(false)
   const [importing, setImporting] = useState(false)
   const [saveError, setSaveError] = useState('')
   const firstFieldRef = useRef(null)
@@ -134,6 +142,22 @@ export function AdminCollaborationsPage() {
     loadAll(controller.signal)
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (!desktopMenuId) return undefined
+    function handleOutside(e) {
+      if (!e.target.closest('.ev-row-menu-wrap')) setDesktopMenuId(null)
+    }
+    function handleKey(e) {
+      if (e.key === 'Escape') setDesktopMenuId(null)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [desktopMenuId])
 
   useEffect(() => {
     if (!modalOpen) return undefined
@@ -316,6 +340,7 @@ export function AdminCollaborationsPage() {
   }
 
   async function moveOrder(item, delta) {
+    if (reordering) return
     const ordered = sortByOrder(items)
     const from = ordered.findIndex((row) => row.id === item.id)
     const to = Math.max(0, Math.min(ordered.length - 1, from + delta))
@@ -324,12 +349,18 @@ export function AdminCollaborationsPage() {
     const [row] = moved.splice(from, 1)
     moved.splice(to, 0, row)
     const next = moved.map((entry, index) => ({ ...entry, sort_order: index }))
+    setReordering(true)
+    setError('')
     try {
       await persistOrderChanges(next, items)
       setItems(next)
       await loadAll()
     } catch (err) {
-      toast.error(err.message || 'Could not update order.')
+      const msg = err.message || 'Could not update order.'
+      setError(msg)
+      toast.error(msg)
+    } finally {
+      setReordering(false)
     }
   }
 
@@ -344,23 +375,90 @@ export function AdminCollaborationsPage() {
     }
   }
 
+  const trimmedSearch = searchInput.trim().toLowerCase()
+  const isFiltered = statusTab !== 'all' || Boolean(trimmedSearch)
+  const publishedCount = items.filter((item) => item.is_published).length
+  const hiddenCount = items.length - publishedCount
+  const filteredItems = items.filter((item) => {
+    if (statusTab === 'published' && !item.is_published) return false
+    if (statusTab === 'hidden' && item.is_published) return false
+    if (trimmedSearch) {
+      const hay = `${item.event_name || ''} ${item.community_name || ''}`.toLowerCase()
+      if (!hay.includes(trimmedSearch)) return false
+    }
+    return true
+  })
+
   return (
-    <div className="admin-page">
-      <div className="admin-page-heading">
-        <div>
-          <span className="admin-eyebrow">SHOWCASE</span>
+    <div className="admin-page admin-collaborations-page ev-page cl-page">
+      {/* Row 1: Heading + total + Add collaboration */}
+      <div className="admin-page-heading ev-heading">
+        <div className="ev-heading-title">
           <h1>Collaborations</h1>
-          <p>Manage collaboration posts shown on the homepage marquee.</p>
+          <span className="ev-heading-count admin-desktop-only" aria-label={`${items.length} total collaborations`}>
+            {items.length}
+          </span>
         </div>
-        <button type="button" className="admin-primary-button" onClick={openCreate}>
-          <Plus size={15} /> Add collaboration
+        <button
+          type="button"
+          className="admin-primary-button admin-mobile-add-btn ev-add-btn"
+          aria-label="Add collaboration"
+          onClick={openCreate}
+        >
+          <Plus size={16} /><span className="venue-desktop-only">Add collaboration</span>
         </button>
       </div>
 
-      {error && <p className="admin-error">{error}</p>}
+      {/* Desktop Row 2: Tabs with counts */}
+      <div className="ev-tabs admin-desktop-only" role="tablist" aria-label="Filter collaborations">
+        {[
+          { key: 'all', label: 'All', count: items.length },
+          { key: 'published', label: 'Published', count: publishedCount },
+          { key: 'hidden', label: 'Hidden', count: hiddenCount },
+        ].map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={statusTab === t.key}
+            className={`ev-tab${statusTab === t.key ? ' is-selected' : ''}`}
+            onClick={() => setStatusTab(t.key)}
+          >
+            <span>{t.label}</span>
+            <span className="ev-tab-count">{t.count}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Desktop Row 3: Search */}
+      <div className="ev-toolbar admin-desktop-only">
+        <label className="admin-search ev-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search collaborations"
+            aria-label="Search collaborations"
+          />
+        </label>
+        {isFiltered && (
+          <button
+            type="button"
+            className="ev-clear-filters"
+            onClick={() => { setStatusTab('all'); setSearchInput('') }}
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+
+      {error && <div className="admin-alert" role="alert"><span>{error}</span></div>}
 
       {loading ? (
-        <p className="admin-muted">Loading collaborations…</p>
+        <div className="admin-skeleton-list" role="status" aria-label="Loading collaborations">
+          {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+        </div>
       ) : items.length === 0 ? (
         <div className="admin-empty">
           <strong>No collaborations yet.</strong>
@@ -370,98 +468,181 @@ export function AdminCollaborationsPage() {
           </button>
         </div>
       ) : (
-        <div className="admin-table-wrap admin-collab-table-wrap">
-          <table className="admin-table admin-collab-table">
-            <colgroup>
-              <col style={{ width: 72 }} />
-              <col style={{ width: '30%' }} />
-              <col style={{ width: '24%' }} />
-              <col style={{ width: 130 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 96 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>Image</th>
-                <th>Event</th>
-                <th>Community</th>
-                <th>Date</th>
-                <th>Order</th>
-                <th>Published</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td className="collab-image-cell">
+        <>
+          {/* Desktop table: Order | Collaboration | Date | Status | Actions */}
+          <div className="ev-table cl-table venue-desktop-only">
+            <div className="cl-table-head" aria-hidden="true">
+              <span>Order</span>
+              <span>Collaboration</span>
+              <span>Date</span>
+              <span>Status</span>
+              <span className="ev-col-actions">Actions</span>
+            </div>
+            {filteredItems.map((item, idx) => {
+              const isFirst = idx === 0
+              const isLast = idx === filteredItems.length - 1
+              const disableMove = isFiltered || reordering
+              return (
+                <div className="cl-table-row" key={item.id}>
+                  <div className="cl-cell-order">
+                    <button
+                      type="button"
+                      className="cl-order-btn"
+                      aria-label={`Move ${item.event_name} up`}
+                      disabled={disableMove || isFirst}
+                      onClick={() => moveOrder(item, -1)}
+                    >
+                      <ArrowUp size={14} />
+                    </button>
+                    <span className="cl-order-num vn-tabular">{idx + 1}</span>
+                    <button
+                      type="button"
+                      className="cl-order-btn"
+                      aria-label={`Move ${item.event_name} down`}
+                      disabled={disableMove || isLast}
+                      onClick={() => moveOrder(item, 1)}
+                    >
+                      <ArrowDown size={14} />
+                    </button>
+                  </div>
+
+                  <div className="ev-cell-event">
                     {item.image_url ? (
-                      <img className="collab-thumb" src={item.image_url} alt="" width={56} height={56} loading="lazy" />
+                      <img className="cl-row-thumb" src={item.image_url} alt="" width={48} height={48} loading="lazy" />
                     ) : (
-                      <span className="admin-muted">—</span>
+                      <span className="cl-row-thumb cl-row-thumb-empty">—</span>
                     )}
-                  </td>
-                  <td className="collab-event-cell">
-                    <strong>{item.event_name}</strong>
-                    {item.post_url && (
-                      <a
-                        className="collab-link-icon"
-                        href={item.post_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Open ${item.event_name} post`}
-                      >
-                        <ExternalLink size={13} />
-                      </a>
-                    )}
-                  </td>
-                  <td className="collab-community-cell">
-                    <span className="collab-community-text">{item.community_name}</span>
-                  </td>
-                  <td className="collab-date-cell">
+                    <div className="ev-row-copy">
+                      <strong className="ev-row-title">{item.event_name}</strong>
+                      <span className="ev-row-sub">{item.community_name}</span>
+                    </div>
+                  </div>
+
+                  <div className="vn-cell-meta">
                     {formatCollaborationDate({
                       event_date: item.event_date,
                       event_end_date: item.event_end_date,
                       date_label: item.date_label,
                     }) || 'Date TBC'}
-                  </td>
-                  <td className="collab-order-cell">
-                    <span className="collab-order-controls">
-                      <button type="button" className="admin-icon-button" aria-label="Move up" onClick={() => moveOrder(item, -1)}>
-                        <ArrowUp size={16} />
-                      </button>
-                      <span>{item.sort_order}</span>
-                      <button type="button" className="admin-icon-button" aria-label="Move down" onClick={() => moveOrder(item, 1)}>
-                        <ArrowDown size={16} />
-                      </button>
-                    </span>
-                  </td>
-                  <td className="collab-published-cell">
+                  </div>
+
+                  <div className="ev-cell-status">
                     <button
                       type="button"
                       className={`collab-status-pill ${item.is_published ? 'is-published' : 'is-draft'}`}
                       onClick={() => togglePublished(item)}
-                      aria-label={item.is_published ? 'Unpublish collaboration' : 'Publish collaboration'}
+                      aria-label={item.is_published ? 'Hide collaboration' : 'Publish collaboration'}
                     >
-                      {item.is_published ? 'Published' : 'Draft'}
+                      {item.is_published ? 'Published' : 'Hidden'}
                     </button>
-                  </td>
-                  <td className="collab-actions-cell">
-                    <span className="collab-actions-controls">
-                      <button type="button" className="admin-icon-button" aria-label="Edit" onClick={() => openEdit(item)}>
-                        <Pencil size={18} />
+                  </div>
+
+                  <div className="ev-cell-actions">
+                    <div className="ev-row-menu-wrap">
+                      <button
+                        type="button"
+                        className="ev-row-more-btn"
+                        aria-label={`Actions for ${item.event_name}`}
+                        aria-expanded={desktopMenuId === item.id}
+                        aria-haspopup="menu"
+                        onClick={() => setDesktopMenuId((curr) => (curr === item.id ? null : item.id))}
+                      >
+                        <MoreHorizontal size={17} />
                       </button>
-                      <button type="button" className="admin-icon-button" aria-label="Delete" onClick={() => handleDelete(item)}>
-                        <Trash2 size={18} />
-                      </button>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      {desktopMenuId === item.id && (
+                        <div className="ev-row-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setDesktopMenuId(null)
+                              openEdit(item)
+                            }}
+                          >
+                            <Pencil size={14} /> Edit
+                          </button>
+                          {item.post_url && (
+                            <a
+                              role="menuitem"
+                              className="cl-menu-link"
+                              href={item.post_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => setDesktopMenuId(null)}
+                            >
+                              <ExternalLink size={14} /> Open post
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="is-danger"
+                            onClick={() => {
+                              setDesktopMenuId(null)
+                              handleDelete(item)
+                            }}
+                          >
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+            {filteredItems.length === 0 && (
+              <div className="admin-list-message">No collaborations match this filter.</div>
+            )}
+          </div>
+
+        <div className="admin-mobile-list admin-mobile-only">
+          {items.map((item) => (
+            <AdminMobileListRow
+              key={item.id}
+              logo={item.image_url ? (
+                <img className="admin-mobile-thumb" src={item.image_url} alt="" width={40} height={40} loading="lazy" />
+              ) : null}
+              title={item.event_name}
+              subtitle={`${item.community_name} · ${item.is_published ? 'Published' : 'Draft'}`}
+              actionLabel={`Actions for ${item.event_name}`}
+              menuOpen={mobileMenuId === item.id}
+              onToggleMenu={() => setMobileMenuId(mobileMenuId === item.id ? null : item.id)}
+              onRowClick={() => {
+                setMobileMenuId(null)
+                openEdit(item)
+              }}
+              menuItems={[
+                {
+                  label: 'Edit',
+                  icon: <Pencil size={14} />,
+                  onClick: () => {
+                    setMobileMenuId(null)
+                    openEdit(item)
+                  },
+                },
+                {
+                  label: item.is_published ? 'Unpublish' : 'Publish',
+                  icon: <Check size={14} />,
+                  onClick: () => {
+                    setMobileMenuId(null)
+                    togglePublished(item)
+                  },
+                },
+                {
+                  label: 'Delete',
+                  icon: <Trash2 size={14} />,
+                  danger: true,
+                  onClick: () => {
+                    setMobileMenuId(null)
+                    handleDelete(item)
+                  },
+                },
+              ]}
+            />
+          ))}
         </div>
+        </>
       )}
 
       {modalOpen && (

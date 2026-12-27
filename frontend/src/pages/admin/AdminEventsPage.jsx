@@ -1,20 +1,56 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, RotateCcw, Search, Ticket, Trash2, X } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, MoreHorizontal, Plus, RotateCcw, Search, SlidersHorizontal, Ticket, Trash2, X } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'react-toastify'
 import { format, parseISO } from 'date-fns'
+import { AdminDropdown } from '../../components/admin/AdminDropdown.jsx'
+import { AdminMobileListRow, AdminMobilePagination } from '../../components/admin/AdminMobilePrimitives.jsx'
 import { adminApi } from '../../services/adminApi.js'
 import { formatEventTimeInIndia } from '../../utils/times.js'
 import { Status } from './AdminDashboardPage.jsx'
 import { EventImage } from '../../components/EventImage.jsx'
-import { pageItems } from '../../utils/pagination.js'
 
-const filters = [
-  { label: 'All', value: '' },
-  { label: 'Published', value: 'published' },
-  { label: 'Drafts', value: 'draft' },
+const RETENTION_PERIOD_MS = 30 * 24 * 60 * 60 * 1000
+const PAGE_SIZE = 10
+const DELETED_PAGE_SIZE = 100
+const SEARCH_DEBOUNCE_MS = 250
+
+const TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'published', label: 'Published' },
+  { key: 'draft', label: 'Drafts' },
+  { key: 'needs_review', label: 'Needs review' },
+  { key: 'deleted', label: 'Deleted' },
 ]
-const retentionPeriod = 30 * 24 * 60 * 60 * 1000
+
+const MOBILE_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'published', label: 'Published' },
+  { key: 'draft', label: 'Drafts' },
+]
+
+const WHEN_OPTIONS = [
+  { value: '', label: 'All' },
+  { value: 'upcoming', label: 'Upcoming' },
+  { value: 'weekend', label: 'This weekend' },
+  { value: 'next_30_days', label: 'Next 30 days' },
+  { value: 'past', label: 'Past' },
+]
+
+const SORT_OPTIONS = [
+  { value: 'upcoming', label: 'Upcoming first' },
+  { value: 'date_desc', label: 'Event date: newest' },
+  { value: 'date_asc', label: 'Event date: oldest' },
+  { value: 'created', label: 'Recently added' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'name_asc', label: 'Name: A–Z' },
+  { value: 'name_desc', label: 'Name: Z–A' },
+  { value: 'organiser_asc', label: 'Organiser: A–Z' },
+]
+
+const VALID_TABS = new Set(TABS.map((t) => t.key))
+const VALID_WHEN = new Set(WHEN_OPTIONS.map((w) => w.value))
+const VALID_SORT = new Set(SORT_OPTIONS.map((s) => s.value))
 
 function displayDate(value) {
   if (!value) return 'Date TBD'
@@ -26,61 +62,76 @@ function displayDate(value) {
 }
 
 function recoveryDays(deletedAt) {
-  return Math.max(0, Math.ceil((retentionPeriod - (Date.now() - Date.parse(deletedAt))) / (24 * 60 * 60 * 1000)))
-}
-
-const PAGE_SIZE = 20
-const DELETED_PAGE_SIZE = 100
-const SEARCH_DEBOUNCE_MS = 250
-const defaultDirection = { updated: 'desc', date: 'asc', name: 'asc' }
-const directionLabels = {
-  updated: { desc: 'Newest first', asc: 'Oldest first' },
-  date: { asc: 'Upcoming first', desc: 'Latest date first' },
-  name: { asc: 'A–Z', desc: 'Z–A' },
+  return Math.max(0, Math.ceil((RETENTION_PERIOD_MS - (Date.now() - Date.parse(deletedAt))) / (24 * 60 * 60 * 1000)))
 }
 
 function isAbort(err, signal) {
   return signal?.aborted || err?.name === 'AbortError'
 }
 
+function initialTabFromParams(params) {
+  const explicit = params.get('tab')
+  if (explicit && VALID_TABS.has(explicit)) return explicit
+  if (params.get('deleted') === 'true') return 'deleted'
+  if (params.get('needs_review') === 'true') return 'needs_review'
+  if (params.get('status') === 'published') return 'published'
+  if (params.get('status') === 'draft') return 'draft'
+  return 'all'
+}
+
 export function AdminEventsPage() {
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [events, setEvents] = useState([])
   const [deletedEvents, setDeletedEvents] = useState([])
   const [total, setTotal] = useState(0)
   const [deletedTotal, setDeletedTotal] = useState(0)
-  const [deletedCount, setDeletedCount] = useState(0)
+  const [counts, setCounts] = useState({ all: null, published: null, draft: null, needs_review: null, deleted: null })
+
+  const [tab, setTab] = useState(() => initialTabFromParams(searchParams))
   const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1))
-  const [status, setStatus] = useState(() => (['published', 'draft'].includes(searchParams.get('status')) ? searchParams.get('status') : ''))
-  const [needsReview, setNeedsReview] = useState(() => searchParams.get('needs_review') === 'true')
-  const [sort, setSort] = useState(() => (['updated', 'date', 'name'].includes(searchParams.get('sort')) ? searchParams.get('sort') : 'updated'))
-  const [direction, setDirection] = useState(() => (['asc', 'desc'].includes(searchParams.get('direction')) ? searchParams.get('direction') : defaultDirection.updated))
+  const [when, setWhen] = useState(() => (VALID_WHEN.has(searchParams.get('when') || '') ? (searchParams.get('when') || '') : ''))
+  const [sort, setSort] = useState(() => (VALID_SORT.has(searchParams.get('sort') || '') ? searchParams.get('sort') : 'upcoming'))
   const [date, setDate] = useState(() => searchParams.get('date') || '')
   const initialSearch = searchParams.get('search') || ''
   const [searchInput, setSearchInput] = useState(initialSearch)
   const [search, setSearch] = useState(initialSearch)
-  const [showDeleted, setShowDeleted] = useState(() => searchParams.get('deleted') === 'true')
+
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [confirmation, setConfirmation] = useState(null)
   const [busy, setBusy] = useState(false)
+
+  // Desktop row ⋯ menu
+  const [openMenuId, setOpenMenuId] = useState(null)
+  // Mobile row ⋯ menu & filter sheet
+  const [mobileMenuId, setMobileMenuId] = useState(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [draftTab, setDraftTab] = useState('all')
+  const [draftWhen, setDraftWhen] = useState('')
+  const [draftSort, setDraftSort] = useState('upcoming')
+  const [draftDate, setDraftDate] = useState('')
+
   const [refreshKey, setRefreshKey] = useState(0)
   const dialogRef = useRef(null)
 
+  const showDeleted = tab === 'deleted'
+  const status = tab === 'published' || tab === 'draft' ? tab : ''
+  const needsReview = tab === 'needs_review'
+
+  // Keep state synced with URL so Back restores search, tab, filters, sort and page.
   useEffect(() => {
     const next = new URLSearchParams()
-    if (status) next.set('status', status)
-    if (needsReview) next.set('needs_review', 'true')
-    if (sort !== 'updated') next.set('sort', sort)
-    if (direction !== defaultDirection[sort]) next.set('direction', direction)
+    if (tab !== 'all') next.set('tab', tab)
+    if (when) next.set('when', when)
+    if (sort !== 'upcoming') next.set('sort', sort)
     if (date) next.set('date', date)
     if (search) next.set('search', search)
-    if (showDeleted) next.set('deleted', 'true')
     if (page > 1) next.set('page', String(page))
     setSearchParams(next, { replace: true })
-  }, [status, needsReview, sort, direction, date, search, showDeleted, page, setSearchParams])
+  }, [tab, when, sort, date, search, page, setSearchParams])
 
-  // Debounce typing; the query (and page reset) only change once typing pauses.
+  // Debounce search typing
   useEffect(() => {
     const next = searchInput.trim()
     if (next === search) return undefined
@@ -91,57 +142,75 @@ export function AdminEventsPage() {
     return () => window.clearTimeout(timer)
   }, [searchInput, search])
 
-  // Load only the list that is on screen. A newer request aborts the previous
-  // one, so a slow, stale response can never overwrite newer results.
+  // Close desktop row menu on outside click or Escape
+  useEffect(() => {
+    if (!openMenuId) return undefined
+    function handleOutside(e) {
+      if (!e.target.closest('.ev-row-menu-wrap')) setOpenMenuId(null)
+    }
+    function handleKey(e) {
+      if (e.key === 'Escape') setOpenMenuId(null)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [openMenuId])
+
+  // Fetch events for current tab/filters/sort/page
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     setLoading(true)
     const request = showDeleted
       ? adminApi.getDeletedEvents({ page: 1, page_size: DELETED_PAGE_SIZE, search }, { signal })
-      : adminApi.getEvents({ page, page_size: PAGE_SIZE, status, needs_review: needsReview ? 'true' : '', search, sort, direction, date }, { signal })
+      : adminApi.getEvents({
+          page,
+          page_size: PAGE_SIZE,
+          status,
+          needs_review: needsReview ? 'true' : '',
+          search,
+          sort,
+          when,
+          date,
+        }, { signal })
     request
       .then((result) => {
         if (signal.aborted) return
         if (showDeleted) {
           setDeletedEvents(result.events || [])
           setDeletedTotal(result.total || 0)
+          setCounts((prev) => ({ ...prev, deleted: result.total ?? prev.deleted }))
         } else {
           setEvents(result.events || [])
           setTotal(result.total || 0)
+          if (result.counts) setCounts(result.counts)
         }
         setError('')
       })
       .catch((err) => { if (!isAbort(err, signal)) setError(err.message) })
       .finally(() => { if (!signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [showDeleted, page, status, needsReview, search, sort, direction, date, refreshKey])
+  }, [showDeleted, page, status, needsReview, search, sort, when, date, refreshKey])
+
+  // If landing directly on Deleted tab, fetch active counts once for tab badges
+  useEffect(() => {
+    if (!showDeleted || counts.all !== null) return undefined
+    const controller = new AbortController()
+    adminApi.getEvents({ page: 1, page_size: 1 }, { signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted && result.counts) setCounts(result.counts)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [showDeleted, counts.all])
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  // If the result set shrinks (filters, deletions), step back to the last page that exists.
   useEffect(() => {
     if (!loading && !showDeleted && total > 0 && page > totalPages) setPage(totalPages)
   }, [loading, showDeleted, total, page, totalPages])
-
-  function changeDate(value) {
-    setDate(value)
-    setPage(1)
-  }
-
-  // The Recently Deleted badge needs only a count: one projected row, not 100 records.
-  useEffect(() => {
-    const controller = new AbortController()
-    adminApi.getDeletedEvents({ page: 1, page_size: 1 }, { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) setDeletedCount(result.total || 0) })
-      .catch(() => {})
-    return () => controller.abort()
-  }, [refreshKey])
-
-  function changeSort(value) {
-    setSort(value)
-    setDirection(defaultDirection[value] || 'desc')
-    setPage(1)
-  }
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -187,111 +256,538 @@ export function AdminEventsPage() {
     }
   }
 
+  function changeTab(nextTab) {
+    setTab(nextTab)
+    setPage(1)
+    setOpenMenuId(null)
+  }
+
+  function clearFilters() {
+    setSearchInput('')
+    setSearch('')
+    setWhen('')
+    setDate('')
+    setSort('upcoming')
+    setTab('all')
+    setPage(1)
+  }
+
   const visibleEvents = showDeleted ? deletedEvents : events
-  const visibleTotal = showDeleted ? deletedTotal : total
+  const headingCount = showDeleted
+    ? (counts.deleted ?? deletedTotal)
+    : (counts.all ?? total)
+
+  const hasActiveFilters = Boolean(
+    search ||
+    tab !== 'all' ||
+    when ||
+    date ||
+    sort !== 'upcoming'
+  )
+
+  const mobileFilterCount =
+    (tab === 'needs_review' || tab === 'deleted' ? 1 : 0) +
+    (when ? 1 : 0) +
+    (date ? 1 : 0) +
+    (sort !== 'upcoming' ? 1 : 0)
+
+  function openFilterSheet() {
+    setDraftTab(tab)
+    setDraftWhen(when)
+    setDraftSort(sort)
+    setDraftDate(date)
+    setFiltersOpen(true)
+  }
+
+  function applyFilterSheet() {
+    setTab(draftTab)
+    setWhen(draftWhen)
+    setSort(draftSort)
+    setDate(draftDate)
+    setPage(1)
+    setFiltersOpen(false)
+  }
+
+  function resetFilterSheet() {
+    setDraftTab('all')
+    setDraftWhen('')
+    setDraftSort('upcoming')
+    setDraftDate('')
+    setTab('all')
+    setWhen('')
+    setSort('upcoming')
+    setDate('')
+    setPage(1)
+    setFiltersOpen(false)
+  }
 
   return (
-    <div className="admin-page admin-events-page">
-      <div className="admin-page-heading">
-        <div><h1>Events</h1></div>
-        <Link className="admin-secondary-button" to="/admin/import"><Ticket size={15} /> Add event</Link>
+    <div className="admin-page admin-events-page ev-page">
+      {/* Row 1: Heading + total count + Add event */}
+      <div className="admin-page-heading ev-heading">
+        <div className="ev-heading-title">
+          <h1>Events</h1>
+          {headingCount !== null && headingCount !== undefined && (
+            <span className="ev-heading-count admin-desktop-only" aria-label={`${headingCount} total events`}>{headingCount}</span>
+          )}
+        </div>
+        <Link className="admin-secondary-button admin-mobile-add-btn ev-add-btn" to="/admin/import" aria-label="Add event">
+          <Plus size={16} />
+          <span className="venue-desktop-only">Add event</span>
+        </Link>
       </div>
-      <div className="event-library-controls">
-        <label className="admin-search"><Search size={16} /><input type="search" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search events" aria-label="Search events" /></label>
-        {!showDeleted && <div className="event-filter-tabs" role="group" aria-label="Filter events">
-          {filters.map((filter) => <button className={status === filter.value ? 'is-selected' : ''} key={filter.value} onClick={() => { setPage(1); setStatus(filter.value) }} aria-pressed={status === filter.value}>{filter.label}</button>)}
-        </div>}
-        {!showDeleted && <button
-          className={`event-review-toggle${needsReview ? ' is-selected' : ''}`}
-          type="button"
-          onClick={() => { setPage(1); setNeedsReview((value) => !value) }}
-          aria-pressed={needsReview}
-        >
-          <AlertTriangle size={14} aria-hidden="true" /> Needs review
-        </button>}
-        <button className={`event-trash-toggle${showDeleted ? ' is-selected' : ''}`} type="button" onClick={() => { setPage(1); setShowDeleted((visible) => !visible) }} aria-pressed={showDeleted}>
-          <Trash2 size={14} /> Recently Deleted <span>{deletedCount}</span>
-        </button>
-        {!showDeleted && <>
-          <label className="sr-only" htmlFor="event-sort">Sort events</label>
-          <select id="event-sort" value={sort} onChange={(event) => changeSort(event.target.value)} aria-label="Sort events"><option value="updated">Recently updated</option><option value="date">Event date</option><option value="name">Name</option></select>
-          <label className="sr-only" htmlFor="event-sort-direction">Sort direction</label>
-          <select id="event-sort-direction" value={direction} onChange={(event) => { setDirection(event.target.value); setPage(1) }} aria-label="Sort direction">
-            {Object.entries(directionLabels[sort]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <div className={`event-date-filter${date ? ' is-active' : ''}`}>
-            <CalendarDays size={15} aria-hidden="true" />
-            <input type="date" value={date} onChange={(event) => changeDate(event.target.value)} aria-label="Show events on date" />
-            {date && <button type="button" onClick={() => changeDate('')} aria-label="Clear date filter"><X size={14} /></button>}
+
+      {/* Desktop Row 2: Tabs with counts */}
+      <div className="ev-tabs admin-desktop-only" role="tablist" aria-label="Event status tabs">
+        {TABS.map((t) => {
+          const isSelected = tab === t.key
+          const count = counts[t.key]
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`ev-tab${isSelected ? ' is-selected' : ''}`}
+              onClick={() => changeTab(t.key)}
+            >
+              <span>{t.label}</span>
+              {count !== null && count !== undefined && (
+                <span className="ev-tab-count">{count}</span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Desktop Row 3: Search, When, Date, Clear filters, Sort */}
+      <div className="ev-toolbar admin-desktop-only">
+        <label className="admin-search ev-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search events"
+            aria-label="Search events"
+          />
+        </label>
+
+        {!showDeleted && (
+          <>
+            <AdminDropdown
+              labelPrefix="When"
+              value={when}
+              options={WHEN_OPTIONS}
+              onChange={(val) => { setWhen(val); setPage(1) }}
+              ariaLabel="Filter events by time"
+            />
+
+            <div className={`ev-date-control${date ? ' is-active' : ''}`}>
+              <CalendarDays size={15} aria-hidden="true" />
+              <label htmlFor="ev-date-input" className="ev-date-label">Date</label>
+              <input
+                id="ev-date-input"
+                type="date"
+                value={date}
+                onChange={(e) => { setDate(e.target.value); setPage(1) }}
+                aria-label="Show events on date"
+              />
+              {date && (
+                <button
+                  type="button"
+                  className="ev-date-clear"
+                  onClick={() => { setDate(''); setPage(1) }}
+                  aria-label="Clear date filter"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {hasActiveFilters && (
+          <button type="button" className="ev-clear-filters" onClick={clearFilters}>
+            Clear filters
+          </button>
+        )}
+
+        {!showDeleted && (
+          <div className="ev-sort-slot">
+            <AdminDropdown
+              labelPrefix="Sort"
+              value={sort}
+              options={SORT_OPTIONS}
+              onChange={(val) => { setSort(val); setPage(1) }}
+              ariaLabel="Sort events"
+              align="right"
+            />
           </div>
-        </>}
-        <span className="admin-result-count">{visibleTotal} {visibleTotal === 1 ? 'event' : 'events'}</span>
+        )}
       </div>
+
+      {/* Mobile toolbar (unchanged layout, new options live in filter sheet) */}
+      <div className="event-library-controls admin-mobile-only">
+        <div className="admin-mobile-search-row">
+          <label className="admin-search">
+            <Search size={16} />
+            <input type="search" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search events" aria-label="Search events" />
+          </label>
+          <button
+            type="button"
+            className={`mobile-filters-toggle venue-mobile-filter-btn${filtersOpen ? ' is-open' : ''}`}
+            onClick={openFilterSheet}
+            aria-label="Filter and sort"
+            aria-expanded={filtersOpen}
+          >
+            <SlidersHorizontal size={17} />
+            {mobileFilterCount > 0 && <span className="venue-filter-badge" aria-hidden="true">{mobileFilterCount}</span>}
+          </button>
+        </div>
+        {!showDeleted && (
+          <div className="event-filter-tabs" role="group" aria-label="Filter events">
+            {MOBILE_TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={tab === t.key ? 'is-selected' : ''}
+                onClick={() => changeTab(t.key)}
+                aria-pressed={tab === t.key}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {error && (
         <div className="admin-alert" role="alert">
           <span>{error}</span>
           <button type="button" className="admin-inline-retry" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button>
         </div>
       )}
-      {showDeleted && <p className="trash-retention-note">Deleted events are recoverable for 30 days. Restoring keeps the existing publication status.{deletedTotal > DELETED_PAGE_SIZE && ` Showing the ${DELETED_PAGE_SIZE} most recently deleted; search to find others.`}</p>}
-      <div className="event-library-list">
-        <div className={`event-library-head${showDeleted ? ' is-deleted' : ''}`} aria-hidden="true">
-          <span>EVENT</span><span>{showDeleted ? 'DELETED' : 'DATE'}</span>{!showDeleted && <><span>ORGANIZER</span><span>STATUS</span></>}<span />
+
+      {showDeleted && (
+        <p className="trash-retention-note">
+          Deleted events are recoverable for 30 days. Restoring keeps the existing publication status.
+          {deletedTotal > DELETED_PAGE_SIZE && ` Showing the ${DELETED_PAGE_SIZE} most recently deleted; search to find others.`}
+        </p>
+      )}
+
+      {/* Desktop table */}
+      <div className="ev-table venue-desktop-only">
+        <div className={`ev-table-head${showDeleted ? ' is-deleted' : ''}`} aria-hidden="true">
+          <span>Event</span>
+          <span>{showDeleted ? 'Deleted' : 'Date'}</span>
+          {!showDeleted && (
+            <>
+              <span>Organiser</span>
+              <span>Status</span>
+            </>
+          )}
+          <span className="ev-col-actions">Actions</span>
         </div>
-        {visibleEvents.map((event) => showDeleted ? (
-          <article className="event-library-row is-deleted" key={event.id}>
-            <EventImage className="library-event-image" src={event.banner_url} width={120} fallback={<span className="library-event-image library-event-image-empty"><Ticket size={16} /></span>} />
-            <div className="library-event-title"><strong>{event.name}</strong><small>{event.event_type || event.source_platform || 'Event'} · <Status status={event.status} /></small></div>
-            <span className="library-event-date">{displayDate(event.deleted_at)}<small>{recoveryDays(event.deleted_at)} days remaining</small></span>
-            <div className="trash-event-actions">
-              <button className="admin-secondary-button" type="button" onClick={() => restoreEvent(event)} disabled={busy} aria-label={`Restore ${event.name}`}><RotateCcw size={14} /> Restore</button>
-              <button className="admin-danger-button" type="button" onClick={() => setConfirmation({ event, permanent: true })} disabled={busy} aria-label={`Delete ${event.name} permanently`}><Trash2 size={14} /> Delete permanently</button>
+
+        {!loading && visibleEvents.map((event) => (
+          showDeleted ? (
+            <div className="ev-table-row is-deleted" key={event.id}>
+              <div className="ev-cell-event">
+                <EventImage
+                  className="ev-row-thumb"
+                  src={event.banner_url}
+                  width={96}
+                  fallback={<span className="ev-row-thumb ev-row-thumb-empty"><Ticket size={15} /></span>}
+                />
+                <div className="ev-row-copy">
+                  <strong className="ev-row-title">{event.name}</strong>
+                  <span className="ev-row-sub">{event.event_type || event.source_platform || 'Event'} · {event.status}</span>
+                </div>
+              </div>
+              <div className="ev-cell-date">
+                <span>{displayDate(event.deleted_at)}</span>
+                <small>{recoveryDays(event.deleted_at)} days left</small>
+              </div>
+              <div className="ev-cell-deleted-actions">
+                <button className="admin-secondary-button ev-btn-compact" type="button" onClick={() => restoreEvent(event)} disabled={busy} aria-label={`Restore ${event.name}`}>
+                  <RotateCcw size={14} /> Restore
+                </button>
+                <button className="admin-danger-button ev-btn-compact" type="button" onClick={() => setConfirmation({ event, permanent: true })} disabled={busy} aria-label={`Delete ${event.name} permanently`}>
+                  <Trash2 size={14} /> Delete permanently
+                </button>
+              </div>
             </div>
-          </article>
-        ) : (
-          <article className="event-library-row" key={event.id}>
-            <EventImage className="library-event-image" src={event.banner_url} width={120} fallback={<span className="library-event-image library-event-image-empty"><Ticket size={16} /></span>} />
-            <div className="library-event-title">
-              <Link to={`/admin/events/${event.id}/edit`}>{event.name}</Link>
-              <small>
-                {event.event_type || event.source_platform || 'Event'}
-                {event.needs_review && (
-                  <span className="admin-status status-needs_review library-review-badge" title={event.review_reason || 'Flagged for review'}>
-                    <AlertTriangle size={10} aria-hidden="true" /> Needs review
+          ) : (
+            <div
+              className="ev-table-row is-clickable"
+              key={event.id}
+              role="row"
+              tabIndex={0}
+              onClick={() => navigate(`/admin/events/${event.id}/edit`)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.target === e.currentTarget) {
+                  navigate(`/admin/events/${event.id}/edit`)
+                }
+              }}
+            >
+              <div className="ev-cell-event">
+                <EventImage
+                  className="ev-row-thumb"
+                  src={event.banner_url}
+                  width={96}
+                  fallback={<span className="ev-row-thumb ev-row-thumb-empty"><Ticket size={15} /></span>}
+                />
+                <div className="ev-row-copy">
+                  <Link
+                    to={`/admin/events/${event.id}/edit`}
+                    className="ev-row-title"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {event.name}
+                  </Link>
+                  <span className="ev-row-sub">
+                    {event.event_type || event.source_platform || 'Event'}
+                    {event.needs_review && (
+                      <span className="admin-status status-needs_review library-review-badge" title={event.review_reason || 'Flagged for review'}>
+                        <AlertTriangle size={10} aria-hidden="true" /> Needs review
+                      </span>
+                    )}
                   </span>
-                )}
-              </small>
+                </div>
+              </div>
+              <div className="ev-cell-date">
+                <span>{displayDate(event.start_date)}</span>
+                {event.start_time && <small>{formatEventTimeInIndia(event)}</small>}
+              </div>
+              <div className="ev-cell-organiser" title={event.organizer_name || ''}>
+                {event.organizer_name || '—'}
+              </div>
+              <div className="ev-cell-status">
+                <Status status={event.status} />
+              </div>
+              <div className="ev-cell-actions" onClick={(e) => e.stopPropagation()}>
+                <div className="ev-row-menu-wrap">
+                  <button
+                    type="button"
+                    className="ev-row-more-btn"
+                    aria-label={`Actions for ${event.name}`}
+                    aria-expanded={openMenuId === event.id}
+                    aria-haspopup="menu"
+                    onClick={() => setOpenMenuId((curr) => (curr === event.id ? null : event.id))}
+                  >
+                    <MoreHorizontal size={17} />
+                  </button>
+                  {openMenuId === event.id && (
+                    <div className="ev-row-menu" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenuId(null)
+                          navigate(`/admin/events/${event.id}/edit`)
+                        }}
+                      >
+                        <ArrowUpRight size={14} /> Open
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="is-danger"
+                        onClick={() => {
+                          setOpenMenuId(null)
+                          setConfirmation({ event, permanent: false })
+                        }}
+                      >
+                        <Trash2 size={14} /> Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-            <span className="library-event-date">{displayDate(event.start_date)}{event.start_time && <small>{formatEventTimeInIndia(event)}</small>}</span>
-            <span className="library-event-organizer">{event.organizer_name || 'Not specified'}</span>
-            <Status status={event.status} />
-            <div className="library-row-actions">
-              <Link className="recent-event-action" to={`/admin/events/${event.id}/edit`} aria-label={`Open ${event.name}`}><ArrowUpRight size={15} /></Link>
-              <button className="recent-event-action" type="button" onClick={() => setConfirmation({ event, permanent: false })} aria-label={`Delete ${event.name}`}><Trash2 size={15} /></button>
-            </div>
-          </article>
+          )
         ))}
+
+        {loading && (
+          <div className="admin-skeleton-list" role="status" aria-label="Loading events">
+            {Array.from({ length: 6 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
+          </div>
+        )}
+        {!loading && !error && visibleEvents.length === 0 && (
+          <div className="admin-list-message">
+            {showDeleted ? 'Recently Deleted is empty.' : hasActiveFilters ? 'No events match these filters.' : 'No events yet.'}
+          </div>
+        )}
+      </div>
+
+      {/* Mobile list */}
+      <div className="admin-mobile-list admin-mobile-only">
+        {visibleEvents.map((event) => {
+          const subtitle = showDeleted
+            ? `${displayDate(event.deleted_at)} · ${recoveryDays(event.deleted_at)}d left`
+            : `${displayDate(event.start_date)}${event.start_time ? ` · ${formatEventTimeInIndia(event)}` : ''} · ${event.status}`
+          const menuItems = showDeleted
+            ? [
+              { label: 'Restore', icon: <RotateCcw size={14} />, disabled: busy, onClick: () => { setMobileMenuId(null); restoreEvent(event) } },
+              { label: 'Delete permanently', icon: <Trash2 size={14} />, danger: true, disabled: busy, onClick: () => { setMobileMenuId(null); setConfirmation({ event, permanent: true }) } },
+            ]
+            : [
+              { label: 'Open', icon: <ArrowUpRight size={14} />, onClick: () => { setMobileMenuId(null); navigate(`/admin/events/${event.id}/edit`) } },
+              { label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: () => { setMobileMenuId(null); setConfirmation({ event, permanent: false }) } },
+            ]
+          return (
+            <AdminMobileListRow
+              key={event.id}
+              logo={<EventImage className="admin-mobile-thumb" src={event.banner_url} width={120} fallback={<span className="admin-mobile-thumb-empty"><Ticket size={16} /></span>} />}
+              title={event.name}
+              subtitle={subtitle}
+              actionLabel={`Actions for ${event.name}`}
+              menuOpen={mobileMenuId === event.id}
+              onToggleMenu={() => setMobileMenuId(mobileMenuId === event.id ? null : event.id)}
+              onRowClick={!showDeleted ? () => { setMobileMenuId(null); navigate(`/admin/events/${event.id}/edit`) } : undefined}
+              menuItems={menuItems}
+            />
+          )
+        })}
         {loading && (
           <div className="admin-skeleton-list" role="status" aria-label="Loading events">
             {Array.from({ length: 5 }).map((_, idx) => <div key={idx} className="admin-skeleton-row" />)}
           </div>
         )}
-        {!loading && !error && visibleEvents.length === 0 && <div className="admin-list-message">{showDeleted ? 'Recently Deleted is empty.' : search || status || date || needsReview ? 'No events match these filters.' : 'No events yet.'}</div>}
-      </div>
-      {!showDeleted && total > 0 && (
-        <nav className="admin-pagination" aria-label="Event pages">
-          <span>Showing {events.length ? (page - 1) * PAGE_SIZE + 1 : 0}–{Math.min(page * PAGE_SIZE, total)} of {total}</span>
-          <div>
-            <button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page === 1}><ArrowLeft size={14} /> Previous</button>
-            {pageItems(page, totalPages).map((item, index) => (item === 'gap'
-              ? <span key={`gap-${index}`} className="admin-page-gap" aria-hidden="true">…</span>
-              : <button type="button" key={item} className={`admin-page-number${item === page ? ' is-current' : ''}`} onClick={() => setPage(item)} aria-label={`Page ${item}`} aria-current={item === page ? 'page' : undefined}>{item}</button>))}
-            <button type="button" onClick={() => setPage((value) => Math.min(totalPages, value + 1))} disabled={page >= totalPages}>Next <ArrowRight size={14} /></button>
+        {!loading && !error && visibleEvents.length === 0 && (
+          <div className="admin-list-message">
+            {showDeleted ? 'Recently Deleted is empty.' : hasActiveFilters ? 'No events match these filters.' : 'No events yet.'}
           </div>
-        </nav>
+        )}
+      </div>
+
+      {/* Pagination (single row on both desktop and mobile) */}
+      {!showDeleted && total > 0 && (
+        <>
+          <nav className="ev-pagination venue-desktop-only" aria-label="Event pages">
+            <button
+              type="button"
+              className="admin-secondary-button ev-btn-compact"
+              onClick={() => setPage((v) => Math.max(1, v - 1))}
+              disabled={page <= 1}
+            >
+              <ArrowLeft size={14} /> Previous
+            </button>
+            <span className="ev-pagination-label">Page {page} of {totalPages}</span>
+            <button
+              type="button"
+              className="admin-secondary-button ev-btn-compact"
+              onClick={() => setPage((v) => Math.min(totalPages, v + 1))}
+              disabled={page >= totalPages}
+            >
+              Next <ArrowRight size={14} />
+            </button>
+          </nav>
+          <div className="admin-mobile-only">
+            <AdminMobilePagination
+              page={page}
+              totalPages={totalPages}
+              ariaLabel="Event pages"
+              onPrev={() => setPage((v) => Math.max(1, v - 1))}
+              onNext={() => setPage((v) => Math.min(totalPages, v + 1))}
+            />
+          </div>
+        </>
       )}
 
-      <dialog className="event-confirm-dialog" ref={dialogRef} onCancel={(event) => { event.preventDefault(); if (!busy) setConfirmation(null) }}>
+      {/* Mobile Filter & Sort Sheet */}
+      {filtersOpen && (
+        <div
+          className="venue-mobile-sheet-overlay"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setFiltersOpen(false)
+          }}
+        >
+          <section className="venue-mobile-sheet" role="dialog" aria-modal="true" aria-labelledby="events-sheet-title">
+            <div className="venue-mobile-sheet-head">
+              <h2 id="events-sheet-title">Filter &amp; sort</h2>
+              <button type="button" onClick={() => setFiltersOpen(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="venue-mobile-sheet-body">
+              <div className="events-sheet-toggles">
+                <button
+                  type="button"
+                  className={`event-review-toggle${draftTab === 'needs_review' ? ' is-selected' : ''}`}
+                  aria-pressed={draftTab === 'needs_review'}
+                  onClick={() => setDraftTab((v) => (v === 'needs_review' ? 'all' : 'needs_review'))}
+                >
+                  <AlertTriangle size={14} aria-hidden="true" /> Needs review
+                </button>
+                <button
+                  type="button"
+                  className={`event-trash-toggle${draftTab === 'deleted' ? ' is-selected' : ''}`}
+                  aria-pressed={draftTab === 'deleted'}
+                  onClick={() => setDraftTab((v) => (v === 'deleted' ? 'all' : 'deleted'))}
+                >
+                  <Trash2 size={14} /> Recently Deleted <span>{counts.deleted ?? 0}</span>
+                </button>
+              </div>
+              {draftTab !== 'deleted' && (
+                <>
+                  <label className="admin-field">
+                    When
+                    <select value={draftWhen} onChange={(e) => setDraftWhen(e.target.value)}>
+                      {WHEN_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="admin-field">
+                    Sort
+                    <select value={draftSort} onChange={(e) => setDraftSort(e.target.value)}>
+                      {SORT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="admin-field">
+                    <span>Date</span>
+                    <div className="events-sheet-date-row">
+                      <input
+                        type="date"
+                        aria-label="Date"
+                        value={draftDate}
+                        onChange={(e) => setDraftDate(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="admin-secondary-button"
+                        onClick={() => setDraftDate('')}
+                        disabled={!draftDate}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="venue-mobile-sheet-footer">
+              <button type="button" className="admin-secondary-button" onClick={resetFilterSheet}>Reset</button>
+              <button type="button" className="admin-primary-button" onClick={applyFilterSheet}>Apply</button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Confirmation dialog */}
+      <dialog
+        className="event-confirm-dialog"
+        ref={dialogRef}
+        onClick={(event) => {
+          if (event.target === dialogRef.current && !busy) setConfirmation(null)
+        }}
+        onCancel={(event) => { event.preventDefault(); if (!busy) setConfirmation(null) }}
+      >
         <span className="admin-eyebrow">{confirmation?.permanent ? 'PERMANENT ACTION' : 'RECOVERABLE ACTION'}</span>
         <h2>{confirmation?.permanent ? 'Delete this event permanently?' : 'Move this event to Recently Deleted?'}</h2>
         <p>{confirmation?.permanent
@@ -299,7 +795,9 @@ export function AdminEventsPage() {
           : 'It will disappear from public listings immediately and can be restored for 30 days.'}</p>
         <div className="event-confirm-actions">
           <button className="admin-secondary-button" type="button" onClick={() => setConfirmation(null)} disabled={busy}>Cancel</button>
-          <button className={confirmation?.permanent ? 'admin-danger-button' : 'admin-primary-button'} type="button" onClick={confirmAction} disabled={busy}>{busy ? 'Working…' : confirmation?.permanent ? 'Delete permanently' : 'Delete event'}</button>
+          <button className={confirmation?.permanent ? 'admin-danger-button' : 'admin-primary-button'} type="button" onClick={confirmAction} disabled={busy}>
+            {busy ? 'Working…' : confirmation?.permanent ? 'Delete permanently' : 'Delete event'}
+          </button>
         </div>
       </dialog>
     </div>

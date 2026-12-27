@@ -6,7 +6,7 @@ import {
   collaborations,
   formatCollaborationDate,
   sortCollaborations,
-} from './collaborations.js'
+} from '../data/collaborations.js'
 
 test('formats single dates, same-month ranges and missing dates', () => {
   assert.equal(formatCollaborationDate({ startDate: '2026-10-24', endDate: null }), '24 Oct 2026')

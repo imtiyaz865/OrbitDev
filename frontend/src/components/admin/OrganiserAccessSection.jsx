@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldAlert, UserCheck, UserX } from 'lucide-react'
 import { toast } from 'react-toastify'
+import { AdminMobileListRow } from './AdminMobilePrimitives.jsx'
 import { adminApi } from '../../services/adminApi.js'
 
 function PasswordField({ label, value, onChange, show, onToggleShow, disabled, placeholder = '' }) {
@@ -53,6 +54,7 @@ export function OrganiserAccessSection() {
   const [resetConfirm, setResetConfirm] = useState('')
   const [showResetPw, setShowResetPw] = useState(false)
   const [busyId, setBusyId] = useState(null)
+  const [mobileMenuId, setMobileMenuId] = useState(null)
 
   const [oneTimeCredential, setOneTimeCredential] = useState(null)
   const [copied, setCopied] = useState(false)
@@ -355,7 +357,7 @@ export function OrganiserAccessSection() {
       ) : accounts.length === 0 ? (
         <p className="admin-muted">No organiser accounts created yet.</p>
       ) : (
-        <div className="organiser-account-list">
+        <div className="organiser-account-list venue-desktop-only">
           {accounts.map((acc) => {
             const isBusy = busyId === acc.id
             const isResettingThis = resetTarget?.id === acc.id
@@ -458,6 +460,102 @@ export function OrganiserAccessSection() {
                   </form>
                 )}
               </article>
+            )
+          })}
+        </div>
+      )}
+
+      {!loading && accounts.length > 0 && (
+        <div className="admin-mobile-list admin-mobile-only">
+          {accounts.map((acc) => {
+            const isBusy = busyId === acc.id
+            const isResettingThis = resetTarget?.id === acc.id
+            return (
+              <AdminMobileListRow
+                key={acc.id}
+                title={acc.username}
+                subtitle={`${acc.community_name} · ${acc.is_active ? 'Active' : 'Disabled'}`}
+                actionLabel={`Actions for ${acc.username}`}
+                menuOpen={mobileMenuId === acc.id}
+                onToggleMenu={() => setMobileMenuId(mobileMenuId === acc.id ? null : acc.id)}
+                menuItems={[
+                  {
+                    label: isResettingThis ? 'Cancel reset' : 'Reset password',
+                    icon: <RefreshCw size={14} />,
+                    disabled: isBusy,
+                    onClick: () => {
+                      setMobileMenuId(null)
+                      if (isResettingThis) setResetTarget(null)
+                      else openResetPanel(acc)
+                    },
+                  },
+                  {
+                    label: acc.is_active ? 'Disable' : 'Enable',
+                    icon: acc.is_active ? <UserX size={14} /> : <UserCheck size={14} />,
+                    danger: acc.is_active,
+                    disabled: isBusy,
+                    onClick: () => {
+                      setMobileMenuId(null)
+                      handleToggleStatus(acc)
+                    },
+                  },
+                ]}
+              >
+                {isResettingThis && (
+                  <form className="organiser-reset-panel" onSubmit={handleResetSubmit}>
+                    <div className="organiser-mode-row">
+                      <div className="organiser-segmented" role="radiogroup" aria-label="Reset password mode">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={resetMode === 'generate'}
+                          className={`organiser-segmented-btn${resetMode === 'generate' ? ' is-active' : ''}`}
+                          onClick={() => setResetMode('generate')}
+                        >
+                          Generate
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={resetMode === 'custom'}
+                          className={`organiser-segmented-btn${resetMode === 'custom' ? ' is-active' : ''}`}
+                          onClick={() => setResetMode('custom')}
+                        >
+                          Set my own
+                        </button>
+                      </div>
+                    </div>
+                    {resetMode === 'custom' && (
+                      <PasswordField
+                        label="New password (12–64 chars)"
+                        value={resetPassword}
+                        onChange={(e) => setResetPassword(e.target.value)}
+                        show={showResetPw}
+                        onToggleShow={() => setShowResetPw((s) => !s)}
+                        disabled={isBusy}
+                        placeholder="At least 12 characters"
+                      />
+                    )}
+                    <div className="organiser-reset-actions">
+                      <button
+                        type="submit"
+                        className="admin-primary-button"
+                        disabled={isBusy}
+                      >
+                        {isBusy ? 'Updating…' : 'Confirm reset'}
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-secondary-button"
+                        disabled={isBusy}
+                        onClick={() => setResetTarget(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </AdminMobileListRow>
             )
           })}
         </div>

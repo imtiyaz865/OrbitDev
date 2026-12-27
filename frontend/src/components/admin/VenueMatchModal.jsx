@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link2, LoaderCircle, Plus, Search, X } from 'lucide-react'
+import { Check, Link2, LoaderCircle, Plus, Search, X } from 'lucide-react'
 
 export function VenueMatchModal({
   open,
@@ -12,11 +12,13 @@ export function VenueMatchModal({
 }) {
   const [query, setQuery] = useState('')
   const [busyAction, setBusyAction] = useState('')
+  const [selectedVenueId, setSelectedVenueId] = useState('')
 
   useEffect(() => {
     if (!open) return
     setQuery('')
     setBusyAction('')
+    setSelectedVenueId('')
   }, [open, group])
 
   useEffect(() => {
@@ -86,7 +88,8 @@ export function VenueMatchModal({
       >
         <header className="venue-modal-header">
           <div className="venue-modal-header-copy">
-            <span className="admin-eyebrow">MATCH VENUE</span>
+            <span className="admin-eyebrow venue-desktop-only">MATCH VENUE</span>
+            <span className="venue-match-mobile-kicker venue-mobile-only">Match venue</span>
             <h2 id="venue-match-title" className="venue-modal-title">
               {group.venue_name}
             </h2>
@@ -103,7 +106,7 @@ export function VenueMatchModal({
         </header>
 
         <div className="venue-modal-body venue-match-body">
-          <div className="venue-match-source-box">
+          <div className="venue-match-source-box venue-desktop-only">
             {group.address && <p className="venue-match-addr">{group.address}</p>}
             <p className="venue-match-events">
               <strong>{group.count}</strong> {group.count === 1 ? 'event' : 'events'}:{' '}
@@ -112,23 +115,47 @@ export function VenueMatchModal({
             </p>
           </div>
 
+          {group.event_names?.length > 0 && (
+            <p className="venue-match-mobile-events venue-mobile-only">
+              {group.event_names[0]}
+              {group.event_names.length > 1 ? ` +${group.event_names.length - 1} more` : ''}
+            </p>
+          )}
+
           {group.suggestion && (
-            <div className="venue-match-suggestion-box">
-              <div className="venue-match-suggestion-info">
-                <span className="venue-details-label">Suggested Match</span>
-                <strong>{group.suggestion.name}</strong>
-                <small>{Math.round(group.suggestion.confidence * 100)}% confidence</small>
+            <>
+              <div className="venue-match-suggestion-box venue-desktop-only">
+                <div className="venue-match-suggestion-info">
+                  <span className="venue-details-label">Suggested Match</span>
+                  <strong>{group.suggestion.name}</strong>
+                  <small>{Math.round(group.suggestion.confidence * 100)}% confidence</small>
+                </div>
+                <button
+                  type="button"
+                  className="admin-primary-button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => handleLink(group.suggestion.id)}
+                >
+                  {busyAction === `link:${group.suggestion.id}` ? <LoaderCircle className="spin" size={14} /> : <Link2 size={14} />}
+                  Link Venue
+                </button>
               </div>
+
               <button
                 type="button"
-                className="admin-primary-button"
+                className={`venue-match-mobile-suggestion venue-mobile-only${selectedVenueId === group.suggestion.id ? ' is-selected' : ''}`}
                 disabled={Boolean(busyAction)}
-                onClick={() => handleLink(group.suggestion.id)}
+                onClick={() => setSelectedVenueId(group.suggestion.id)}
               >
-                {busyAction === `link:${group.suggestion.id}` ? <LoaderCircle className="spin" size={14} /> : <Link2 size={14} />}
-                Link Venue
+                <div className="venue-match-mobile-suggestion-copy">
+                  <span className="venue-match-mobile-suggestion-label">
+                    Suggested · {Math.round(group.suggestion.confidence * 100)}%
+                  </span>
+                  <strong>{group.suggestion.name}</strong>
+                </div>
+                {selectedVenueId === group.suggestion.id && <Check size={16} className="venue-match-check" />}
               </button>
-            </div>
+            </>
           )}
 
           <div className="venue-match-search-section">
@@ -137,14 +164,14 @@ export function VenueMatchModal({
               <input
                 type="search"
                 autoFocus
-                placeholder="Search canonical venues by name, address, or alias…"
+                placeholder="Search venues"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 disabled={Boolean(busyAction)}
               />
             </label>
 
-            <div className="venue-match-results">
+            <div className="venue-match-results venue-desktop-only">
               {filteredVenues.length === 0 ? (
                 <p className="admin-muted" style={{ margin: '10px 0', textAlign: 'center' }}>
                   No matching canonical venues found.
@@ -169,10 +196,37 @@ export function VenueMatchModal({
                 ))
               )}
             </div>
+
+            <div className="venue-match-mobile-results venue-mobile-only">
+              {filteredVenues.length === 0 ? (
+                <p className="admin-muted" style={{ margin: '12px 0', textAlign: 'center' }}>
+                  No matching venues found.
+                </p>
+              ) : (
+                filteredVenues.map((v) => {
+                  const isSelected = selectedVenueId === v.id
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      className={`venue-match-mobile-row${isSelected ? ' is-selected' : ''}`}
+                      disabled={Boolean(busyAction)}
+                      onClick={() => setSelectedVenueId(v.id)}
+                    >
+                      <div className="venue-match-mobile-row-copy">
+                        <strong>{v.name}</strong>
+                        {(v.address || v.city) && <small>{v.address || v.city}</small>}
+                      </div>
+                      {isSelected && <Check size={16} className="venue-match-check" />}
+                    </button>
+                  )
+                })
+              )}
+            </div>
           </div>
         </div>
 
-        <footer className="venue-modal-footer venue-match-footer">
+        <footer className="venue-modal-footer venue-match-footer venue-desktop-only">
           <button
             type="button"
             className="admin-secondary-button"
@@ -193,6 +247,39 @@ export function VenueMatchModal({
           >
             <Plus size={14} /> Create New Venue
           </button>
+        </footer>
+
+        <footer className="venue-match-mobile-footer venue-mobile-only">
+          <button
+            type="button"
+            className="admin-primary-button venue-match-mobile-link-btn"
+            disabled={!selectedVenueId || Boolean(busyAction)}
+            onClick={() => handleLink(selectedVenueId)}
+          >
+            {busyAction === `link:${selectedVenueId}` && <LoaderCircle className="spin" size={14} />}
+            Link venue
+          </button>
+          <div className="venue-match-mobile-footer-row">
+            <button
+              type="button"
+              className="venue-match-mobile-text-btn"
+              disabled={Boolean(busyAction)}
+              onClick={handleTba}
+            >
+              Mark as TBA
+            </button>
+            <button
+              type="button"
+              className="venue-match-mobile-text-btn"
+              disabled={Boolean(busyAction)}
+              onClick={() => {
+                onClose?.()
+                onCreateNew?.(group)
+              }}
+            >
+              Create new
+            </button>
+          </div>
         </footer>
       </section>
     </div>

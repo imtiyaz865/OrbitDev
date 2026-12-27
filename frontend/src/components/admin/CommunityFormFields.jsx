@@ -10,6 +10,7 @@ export function CommunityFormFields({
   disabled = false,
   autoFocusName = false,
   compact = false,
+  hideSlugHint = false,
 }) {
   const fileInputRef = useRef(null)
   const [uploading, setUploading] = useState(false)
@@ -41,7 +42,7 @@ export function CommunityFormFields({
     <div className={`community-form-fields${compact ? ' is-compact' : ''}`}>
       <div className="community-form-grid">
         <label className="admin-field">
-          Community name <span className="required-mark">*</span>
+          <span className="admin-field-label">Name <span className="required-mark">*</span></span>
           <input
             autoFocus={autoFocusName}
             type="text"
@@ -52,7 +53,7 @@ export function CommunityFormFields({
             onChange={(event) => onChange({ ...values, name: event.target.value })}
             placeholder="e.g. React Hyderabad"
           />
-          {values.name?.trim() && (
+          {!hideSlugHint && values.name?.trim() && (
             <small className="community-slug-hint">Public slug: /communities/{previewSlug}</small>
           )}
         </label>

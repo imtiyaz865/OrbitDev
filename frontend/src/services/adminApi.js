@@ -14,13 +14,14 @@ async function request(path, options = {}) {
     notifySessionExpired()
     throw new Error('Your session has ended. Sign in again.')
   }
+  const { raw = false, ...fetchOptions } = options
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
+    ...fetchOptions,
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${session.access_token}`,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...options.headers,
+      ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
+      ...fetchOptions.headers,
     },
   })
   const payload = await response.json().catch(() => ({}))
@@ -33,7 +34,7 @@ async function request(path, options = {}) {
     error.duplicates = Array.isArray(payload.error?.duplicates) ? payload.error.duplicates : []
     throw error
   }
-  return payload.data ?? payload
+  return raw ? payload : (payload.data ?? payload)
 }
 
 async function download(path) {
@@ -141,7 +142,7 @@ export const adminApi = {
     if (page != null && page !== '') params.set('page', String(page))
     if (page_size != null && page_size !== '') params.set('page_size', String(page_size))
     const qs = params.toString()
-    return request(`/admin/venues${qs ? `?${qs}` : ''}`, { signal })
+    return request(`/admin/venues${qs ? `?${qs}` : ''}`, { signal, raw: true })
   },
   getUnmatchedVenues: (signal) => request('/admin/venues/unmatched', { signal }),
   getVenueEvents: (id, signal) => request(`/admin/venues/${encodeURIComponent(id)}/events`, { signal }),

@@ -77,7 +77,10 @@ export function SponsorFormModal({ open, sponsor = null, onClose, onSaved }) {
         dataUrl,
         nameHint: name.trim() || file.name.replace(/\.[^.]+$/, ''),
       })
-      const nextUrl = res?.data?.logo_path || ''
+      const nextUrl = res?.logo_path || res?.data?.logo_path || ''
+      if (!nextUrl) {
+        throw new Error('Logo upload succeeded but no URL was returned.')
+      }
       setLogoPath(nextUrl)
       toast.success('Logo uploaded and resized to 256×256.')
     } catch (err) {

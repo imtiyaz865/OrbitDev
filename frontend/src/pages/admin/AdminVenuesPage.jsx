@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Check,
+  ChevronLeft,
   ChevronRight,
   Eye,
   Filter,
   GitMerge,
   Link2,
   LoaderCircle,
+  MoreHorizontal,
   Pencil,
   Plus,
   Search,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'react-toastify'
+import { AdminDropdown } from '../../components/admin/AdminDropdown.jsx'
 import { VenueDetailsModal } from '../../components/admin/VenueDetailsModal.jsx'
 import { VenueFormModal } from '../../components/admin/VenueFormModal.jsx'
 import { VenueMatchModal } from '../../components/admin/VenueMatchModal.jsx'
@@ -27,6 +30,29 @@ import {
   getVenueTypeLabel,
 } from '../../config/venueOptions.js'
 import { adminApi } from '../../services/adminApi.js'
+
+const DESKTOP_SORT_OPTIONS = [
+  { value: 'name_asc', label: 'Name A–Z' },
+  { value: 'name_desc', label: 'Name Z–A' },
+  { value: 'events_desc', label: 'Most events' },
+  { value: 'capacity_desc', label: 'Capacity high–low' },
+  { value: 'created_desc', label: 'Recently added' },
+]
+
+const DESKTOP_CAPACITY_OPTIONS = CAPACITY_RANGE_OPTIONS.map((opt) => ({
+  value: opt.value,
+  label: opt.value === '' ? 'All' : opt.label,
+}))
+
+const DESKTOP_TYPE_OPTIONS = [
+  { value: '', label: 'All' },
+  ...VENUE_TYPE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+]
+
+const DESKTOP_COST_OPTIONS = [
+  { value: '', label: 'All' },
+  ...COST_TYPE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+]
 
 const VALID_PAGE_SIZES = [10, 20, 50]
 const VALID_SORT_OPTIONS = new Set([
@@ -158,6 +184,8 @@ export function AdminVenuesPage() {
   const [unmatched, setUnmatched] = useState([])
   const [pagination, setPagination] = useState({ page: 1, page_size: 20, total: 0, total_pages: 1 })
   const [facets, setFacets] = useState({ incomplete_count: 0 })
+  const [allCount, setAllCount] = useState(null)
+  const [desktopMenuId, setDesktopMenuId] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -187,6 +215,14 @@ export function AdminVenuesPage() {
   const [mergeSource, setMergeSource] = useState(null)
   const [mergeTargetId, setMergeTargetId] = useState('')
   const [merging, setMerging] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [draftSort, setDraftSort] = useState('name_asc')
+  const [draftCapacityPreset, setDraftCapacityPreset] = useState('')
+  const [draftVenueType, setDraftVenueType] = useState('')
+  const [draftCostType, setDraftCostType] = useState('')
+  const [draftIncompleteOnly, setDraftIncompleteOnly] = useState(false)
+  const [mobileMenuId, setMobileMenuId] = useState(null)
+  const [unmatchedMenuId, setUnmatchedMenuId] = useState(null)
 
   useEffect(() => {
     const next = searchInput.trim()
@@ -283,6 +319,10 @@ export function AdminVenuesPage() {
         total_pages: 1,
       })
       setFacets(venuesRes?.facets || { incomplete_count: 0 })
+      const nextTotal = venuesRes?.pagination?.total ?? vList.length
+      if (!search && capacityMin === '' && capacityMax === '' && !venueType && !costType && !incompleteOnly) {
+        setAllCount(nextTotal)
+      }
       setError('')
 
       const editParam = searchParams.get('edit')
@@ -312,6 +352,28 @@ export function AdminVenuesPage() {
     page,
     pageSize,
   ]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!desktopMenuId && !unmatchedMenuId) return undefined
+    function handleOutside(e) {
+      if (!e.target.closest('.ev-row-menu-wrap') && !e.target.closest('.venue-mobile-menu-wrap')) {
+        setDesktopMenuId(null)
+        setUnmatchedMenuId(null)
+      }
+    }
+    function handleKey(e) {
+      if (e.key === 'Escape') {
+        setDesktopMenuId(null)
+        setUnmatchedMenuId(null)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [desktopMenuId, unmatchedMenuId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -372,7 +434,14 @@ export function AdminVenuesPage() {
     }
   }
 
-  async function handleLinkGroup(venueId, group) {
+  async function handleLinkGroup(venueId, group, { confirmGrouped = true } = {}) {
+    const variants = group.grouped_variants?.length > 1 ? group.grouped_variants : []
+    if (confirmGrouped && variants.length > 1) {
+      const ok = window.confirm(
+        `Link ${group.count} event(s) from these ${variants.length} near-identical names to one venue?\n\n• ${variants.join('\n• ')}`,
+      )
+      if (!ok) return
+    }
     try {
       await adminApi.linkVenue(venueId, {
         venue_names: group.raw_variants,
@@ -385,6 +454,32 @@ export function AdminVenuesPage() {
     } catch (err) {
       toast.error(err.message || 'Could not link events.')
     }
+  }
+
+  function openCreateFromGroup(group) {
+    setModalState({
+      open: true,
+      venue: null,
+      initialValues: {
+        name: group.venue_name,
+        address: group.address || '',
+        city: 'Hyderabad',
+        aliases: (group.raw_variants || []).filter((v) => v !== group.venue_name),
+      },
+      linkAfterCreate: group,
+    })
+  }
+
+  function handleUnmatchedPrimaryAction(group) {
+    if (group.action_type === 'link' && group.suggestion?.id) {
+      handleLinkGroup(group.suggestion.id, group)
+      return
+    }
+    if (group.action_type === 'create') {
+      openCreateFromGroup(group)
+      return
+    }
+    setMatchGroup(group)
   }
 
   async function handleMarkTba(group) {
@@ -423,6 +518,54 @@ export function AdminVenuesPage() {
 
   const capacityPresetValue = findCapacityRangeValue(capacityMin, capacityMax)
   const totalVenues = pagination.total ?? venues.length
+  const displayAllCount = allCount ?? totalVenues
+  const activeDesktopTab = tab === 'unmatched' ? 'unmatched' : (incompleteOnly ? 'incomplete' : 'all')
+  const showDesktopClear = Boolean(
+    search
+    || capacityMin !== ''
+    || capacityMax !== ''
+    || venueType
+    || costType
+    || incompleteOnly
+    || sortOption !== 'name_asc',
+  )
+
+  function openFilterSheet() {
+    setDraftSort(sortOption)
+    setDraftCapacityPreset(capacityPresetValue)
+    setDraftVenueType(venueType)
+    setDraftCostType(costType)
+    setDraftIncompleteOnly(incompleteOnly)
+    setFiltersOpen(true)
+  }
+
+  function applyFilterSheet() {
+    const found = CAPACITY_RANGE_OPTIONS.find((opt) => opt.value === draftCapacityPreset)
+    setSortOption(draftSort)
+    setCapacityMin(found ? found.min : '')
+    setCapacityMax(found ? found.max : '')
+    setVenueType(draftVenueType)
+    setCostType(draftCostType)
+    setIncompleteOnly(draftIncompleteOnly)
+    setPage(1)
+    setFiltersOpen(false)
+  }
+
+  function resetFilterSheet() {
+    setDraftSort('name_asc')
+    setDraftCapacityPreset('')
+    setDraftVenueType('')
+    setDraftCostType('')
+    setDraftIncompleteOnly(false)
+    setSortOption('name_asc')
+    setCapacityMin('')
+    setCapacityMax('')
+    setVenueType('')
+    setCostType('')
+    setIncompleteOnly(false)
+    setPage(1)
+    setFiltersOpen(false)
+  }
   const totalPages = pagination.total_pages ?? 1
   const currentPage = Math.min(page, totalPages)
   const startIndex = totalVenues === 0 ? 0 : (currentPage - 1) * pageSize
@@ -447,24 +590,142 @@ export function AdminVenuesPage() {
     )
   }
 
+  function formatMobileVenueMeta(v) {
+    const parts = []
+    if (v.venue_type) parts.push(getVenueTypeLabel(v.venue_type))
+    if (v.capacity != null) parts.push(`${v.capacity} seats`)
+    if (v.cost_type) parts.push(getCostTypeLabel(v.cost_type))
+    const countText = `${v.event_count} ${v.event_count === 1 ? 'event' : 'events'}`
+    return {
+      hasDetails: parts.length > 0,
+      detailsText: parts.length > 0 ? parts.join(' · ') : 'Details missing',
+      countText,
+    }
+  }
+
   return (
-    <div className="admin-page admin-venues-page">
-      <div className="admin-page-heading">
-        <div>
-          <span className="admin-eyebrow">DIRECTORY</span>
+    <div className="admin-page admin-venues-page ev-page vn-page">
+      {/* Row 1: Heading + total count + Add venue */}
+      <div className="admin-page-heading ev-heading">
+        <div className="ev-heading-title">
           <h1>Venues</h1>
-          <p>Canonical Hyderabad venues, capacity, type, cost, aliases, and event matching.</p>
+          <span className="ev-heading-count admin-desktop-only" aria-label={`${displayAllCount} total venues`}>
+            {displayAllCount}
+          </span>
         </div>
         <button
           type="button"
-          className="admin-primary-button"
+          className="admin-primary-button venue-add-btn ev-add-btn"
+          aria-label="Add venue"
           onClick={() => setModalState({ open: true, venue: null, initialValues: null, linkAfterCreate: null })}
         >
-          <Plus size={15} /> Add venue
+          <Plus size={16} /><span className="venue-desktop-only">Add venue</span>
         </button>
       </div>
 
-      <div className="event-library-controls">
+      {/* Desktop Row 2: Tabs with counts */}
+      <div className="ev-tabs admin-desktop-only" role="tablist" aria-label="Venue tabs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDesktopTab === 'all'}
+          className={`ev-tab${activeDesktopTab === 'all' ? ' is-selected' : ''}`}
+          onClick={() => {
+            setTab('all')
+            setIncompleteOnly(false)
+            setPage(1)
+          }}
+        >
+          <span>All</span>
+          <span className="ev-tab-count">{displayAllCount}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDesktopTab === 'unmatched'}
+          className={`ev-tab${activeDesktopTab === 'unmatched' ? ' is-selected' : ''}`}
+          onClick={() => setTab('unmatched')}
+        >
+          <span>Needs matching</span>
+          <span className="ev-tab-count">{unmatched.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDesktopTab === 'incomplete'}
+          className={`ev-tab${activeDesktopTab === 'incomplete' ? ' is-selected' : ''}`}
+          onClick={() => {
+            setTab('all')
+            setIncompleteOnly(true)
+            setPage(1)
+          }}
+        >
+          <span>Needs details</span>
+          <span className="ev-tab-count">{facets.incomplete_count ?? 0}</span>
+        </button>
+      </div>
+
+      {/* Desktop Row 3: Search, Capacity, Type, Cost, Clear filters, Sort */}
+      {tab === 'all' && (
+        <div className="ev-toolbar admin-desktop-only">
+          <label className="admin-search ev-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search venues"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              aria-label="Search venues"
+            />
+          </label>
+          <AdminDropdown
+            labelPrefix="Capacity"
+            value={capacityPresetValue}
+            options={DESKTOP_CAPACITY_OPTIONS}
+            onChange={(val) => handleCapacityPresetChange(val)}
+            ariaLabel="Filter by capacity range"
+          />
+          <AdminDropdown
+            labelPrefix="Type"
+            value={venueType}
+            options={DESKTOP_TYPE_OPTIONS}
+            onChange={(val) => { setVenueType(val); setPage(1) }}
+            ariaLabel="Filter by venue type"
+          />
+          <AdminDropdown
+            labelPrefix="Cost"
+            value={costType}
+            options={DESKTOP_COST_OPTIONS}
+            onChange={(val) => { setCostType(val); setPage(1) }}
+            ariaLabel="Filter by cost type"
+          />
+          {showDesktopClear && (
+            <button
+              type="button"
+              className="ev-clear-filters"
+              onClick={() => {
+                clearFilters()
+                setSortOption('name_asc')
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+          <div className="ev-sort-slot">
+            <AdminDropdown
+              labelPrefix="Sort"
+              value={sortOption}
+              options={DESKTOP_SORT_OPTIONS}
+              onChange={(val) => { setSortOption(val); setPage(1) }}
+              ariaLabel="Sort venues"
+              align="right"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Mobile controls (unchanged) */}
+      <div className="event-library-controls admin-mobile-only">
         <div className="admin-filter-tabs" role="tablist">
           <button
             type="button"
@@ -473,7 +734,7 @@ export function AdminVenuesPage() {
             className={`admin-filter-tab${tab === 'all' ? ' is-active' : ''}`}
             onClick={() => setTab('all')}
           >
-            All venues ({totalVenues})
+            All ({displayAllCount})
           </button>
           <button
             type="button"
@@ -492,98 +753,24 @@ export function AdminVenuesPage() {
               <Search size={16} />
               <input
                 type="search"
-                placeholder="Search venues, addresses, or aliases…"
+                placeholder="Search venues"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
               />
             </label>
-            <select
-              className="venue-sort-select"
-              aria-label="Sort venues"
-              value={sortOption}
-              onChange={(e) => {
-                setSortOption(e.target.value)
-                setPage(1)
-              }}
+            <button
+              type="button"
+              className={`mobile-filters-toggle venue-mobile-filter-btn${filtersOpen ? ' is-open' : ''}`}
+              aria-label="Filter and sort"
+              onClick={openFilterSheet}
+              aria-expanded={filtersOpen}
             >
-              <option value="name_asc">Name: A to Z</option>
-              <option value="name_desc">Name: Z to A</option>
-              <option value="capacity_desc">Capacity: High to low</option>
-              <option value="capacity_asc">Capacity: Low to high</option>
-              <option value="events_desc">Most events</option>
-              <option value="events_asc">Least events</option>
-              <option value="created_desc">Recently added</option>
-              <option value="created_asc">Oldest added</option>
-            </select>
+              <SlidersHorizontal size={17} />
+              {activeFilterCount > 0 && <span className="venue-filter-badge" aria-hidden="true">{activeFilterCount}</span>}
+            </button>
           </div>
         )}
       </div>
-
-      {tab === 'all' && (
-        <section className="venue-filter-bar" aria-label="Filter venues">
-          <div className="venue-filter-row">
-            <span className="venue-filter-label">
-              <Filter size={14} /> Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-            </span>
-            <select
-              className="venue-filter-select"
-              aria-label="Filter by capacity range"
-              value={capacityPresetValue}
-              onChange={(e) => handleCapacityPresetChange(e.target.value)}
-            >
-              {CAPACITY_RANGE_OPTIONS.map((opt) => (
-                <option key={opt.value || 'any'} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-            <select
-              className="venue-filter-select"
-              aria-label="Filter by venue type"
-              value={venueType}
-              onChange={(e) => {
-                setVenueType(e.target.value)
-                setPage(1)
-              }}
-            >
-              <option value="">All venue types</option>
-              {VENUE_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-            <select
-              className="venue-filter-select"
-              aria-label="Filter by cost type"
-              value={costType}
-              onChange={(e) => {
-                setCostType(e.target.value)
-                setPage(1)
-              }}
-            >
-              <option value="">All cost types</option>
-              {COST_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-            {(facets.incomplete_count > 0 || incompleteOnly) && (
-              <button
-                type="button"
-                aria-pressed={incompleteOnly}
-                className={`venue-amenity-pill${incompleteOnly ? ' is-selected' : ''}`}
-                onClick={() => {
-                  setIncompleteOnly((prev) => !prev)
-                  setPage(1)
-                }}
-              >
-                Needs details ({facets.incomplete_count ?? 0})
-              </button>
-            )}
-            {hasActiveFilters && (
-              <button type="button" className="venue-clear-filters-btn" onClick={clearFilters}>
-                <X size={13} /> Clear filters
-              </button>
-            )}
-          </div>
-        </section>
-      )}
 
       {error && (
         <div className="admin-alert" role="alert">
@@ -610,72 +797,212 @@ export function AdminVenuesPage() {
           </div>
         ) : (
           <>
-            <div className="venue-desktop-list">
+            <div className="ev-table vn-table venue-desktop-only">
+              <div className="vn-table-head" aria-hidden="true">
+                <span>Venue</span>
+                <span>Type</span>
+                <span>Capacity</span>
+                <span>Cost</span>
+                <span className="vn-col-events">Events</span>
+                <span className="ev-col-actions">Actions</span>
+              </div>
               {venues.map((v) => {
                 const isQuickEditing = quickEditId === v.id
+                const missing = isVenueMissingDetails(v)
                 return (
-                  <article key={v.id} className="venue-desktop-card-wrap">
-                    <div className="venue-desktop-card" onClick={() => openVenueDetails(v)}>
-                      <button
-                        type="button"
-                        className="venue-desktop-card-main"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openVenueDetails(v)
-                        }}
-                      >
-                        <strong>{v.name}</strong>
-                        {renderVenueMetaLine(v)}
-                      </button>
-                      <div className="venue-desktop-card-right" onClick={(e) => e.stopPropagation()}>
-                        <span className="venue-count-pill">
-                          {v.event_count} {v.event_count === 1 ? 'event' : 'events'}
-                        </span>
-                        <div className="venue-row-actions">
+                  <div key={v.id} className="vn-table-row-wrap">
+                    <div
+                      className="vn-table-row is-clickable"
+                      role="row"
+                      tabIndex={0}
+                      onClick={() => openVenueDetails(v)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && e.target === e.currentTarget) openVenueDetails(v)
+                      }}
+                    >
+                      <div className="vn-cell-name">
+                        <strong className="ev-row-title">{v.name}</strong>
+                        {missing && (
+                          <span
+                            className="vn-missing-dot"
+                            title="Missing venue details"
+                            aria-label="Missing venue details"
+                          />
+                        )}
+                      </div>
+                      <div className="vn-cell-meta">{v.venue_type ? getVenueTypeLabel(v.venue_type) : '—'}</div>
+                      <div className="vn-cell-meta vn-tabular">{v.capacity != null ? v.capacity : '—'}</div>
+                      <div className="vn-cell-meta">{v.cost_type ? getCostTypeLabel(v.cost_type) : '—'}</div>
+                      <div className="vn-cell-events vn-tabular">{v.event_count}</div>
+                      <div className="ev-cell-actions" onClick={(e) => e.stopPropagation()}>
+                        <div className="ev-row-menu-wrap">
                           <button
                             type="button"
-                            className={`admin-secondary-button venue-quick-fill-btn${isQuickEditing ? ' is-active' : ''}`}
-                            onClick={() => setQuickEditId(isQuickEditing ? null : v.id)}
+                            className="ev-row-more-btn"
+                            aria-label={`Actions for ${v.name}`}
+                            aria-expanded={desktopMenuId === v.id}
+                            aria-haspopup="menu"
+                            onClick={() => setDesktopMenuId((curr) => (curr === v.id ? null : v.id))}
                           >
-                            <SlidersHorizontal size={13} /> {isQuickEditing ? 'Close' : 'Quick fill'}
+                            <MoreHorizontal size={17} />
                           </button>
-                          <button
-                            type="button"
-                            className="admin-icon-button"
-                            aria-label={`View ${v.name}`}
-                            onClick={() => openVenueDetails(v)}
-                          >
-                            <Eye size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="admin-icon-button"
-                            aria-label={`Edit ${v.name}`}
-                            onClick={() => setModalState({ open: true, venue: v, initialValues: null, linkAfterCreate: null })}
-                          >
-                            <Pencil size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="admin-icon-button"
-                            aria-label={`Merge ${v.name}`}
-                            onClick={() => {
-                              setMergeSource(v)
-                              setMergeTargetId('')
-                            }}
-                          >
-                            <GitMerge size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="admin-icon-button"
-                            aria-label={`Delete ${v.name}`}
-                            onClick={() => handleDelete(v)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {desktopMenuId === v.id && (
+                            <div className="ev-row-menu" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopMenuId(null)
+                                  openVenueDetails(v)
+                                }}
+                              >
+                                <Eye size={14} /> View
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopMenuId(null)
+                                  setModalState({ open: true, venue: v, initialValues: null, linkAfterCreate: null })
+                                }}
+                              >
+                                <Pencil size={14} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopMenuId(null)
+                                  setQuickEditId(isQuickEditing ? null : v.id)
+                                }}
+                              >
+                                <SlidersHorizontal size={14} /> {isQuickEditing ? 'Close quick fill' : 'Quick fill'}
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopMenuId(null)
+                                  setMergeSource(v)
+                                  setMergeTargetId('')
+                                }}
+                              >
+                                <GitMerge size={14} /> Merge
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="is-danger"
+                                onClick={() => {
+                                  setDesktopMenuId(null)
+                                  handleDelete(v)
+                                }}
+                              >
+                                <Trash2 size={14} /> Delete
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <ChevronRight size={15} className="venue-desktop-card-chevron" aria-hidden="true" />
+                      </div>
+                    </div>
+                    {isQuickEditing && (
+                      <div className="vn-quick-fill-wrap">
+                        <VenueQuickFillForm
+                          venue={v}
+                          onCancel={() => setQuickEditId(null)}
+                          onSaved={async () => {
+                            setQuickEditId(null)
+                            setAllVenues([])
+                            await loadData()
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="venue-mobile-list">
+              {venues.map((v) => {
+                const isQuickEditing = quickEditId === v.id
+                const isMenuOpen = mobileMenuId === v.id
+                return (
+                  <article key={v.id} className="venue-mobile-row">
+                    <div
+                      className="venue-mobile-row-main"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        setMobileMenuId(null)
+                        openVenueDetails(v)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setMobileMenuId(null)
+                          openVenueDetails(v)
+                        }
+                      }}
+                    >
+                      <div className="venue-mobile-row-top">
+                        <strong className="venue-mobile-row-name">{v.name}</strong>
+                        <div className="venue-mobile-menu-wrap" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="venue-mobile-more-btn"
+                            aria-label={`Actions for ${v.name}`}
+                            aria-expanded={isMenuOpen}
+                            onClick={() => setMobileMenuId(isMenuOpen ? null : v.id)}
+                          >
+                            <MoreHorizontal size={18} />
+                          </button>
+                          {isMenuOpen && (
+                            <div className="venue-mobile-menu" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMobileMenuId(null)
+                                  openVenueDetails(v)
+                                }}
+                              >
+                                <Eye size={14} /> View details
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMobileMenuId(null)
+                                  setModalState({ open: true, venue: v, initialValues: null, linkAfterCreate: null })
+                                }}
+                              >
+                                <Pencil size={14} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMobileMenuId(null)
+                                  setQuickEditId(isQuickEditing ? null : v.id)
+                                }}
+                              >
+                                <SlidersHorizontal size={14} /> {isQuickEditing ? 'Close quick fill' : 'Quick fill'}
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="is-danger"
+                                onClick={() => {
+                                  setMobileMenuId(null)
+                                  handleDelete(v)
+                                }}
+                              >
+                                <Trash2 size={14} /> Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                     {isQuickEditing && (
@@ -694,73 +1021,27 @@ export function AdminVenuesPage() {
               })}
             </div>
 
-            <div className="venue-mobile-list">
-              {venues.map((v) => {
-                const isQuickEditing = quickEditId === v.id
-                return (
-                  <article key={v.id} className="venue-mobile-card">
-                    <button
-                      type="button"
-                      className="venue-mobile-card-head"
-                      onClick={() => openVenueDetails(v)}
-                    >
-                      <div className="venue-mobile-card-title">
-                        <strong>{v.name}</strong>
-                        <small className={v.capacity == null ? 'venue-not-specified' : undefined}>
-                          {v.capacity != null ? `${v.capacity} cap` : 'Capacity: Not specified'} · {getVenueTypeLabel(v.venue_type)}
-                        </small>
-                      </div>
-                      <div className="venue-mobile-card-meta">
-                        <span className="venue-count-pill">{v.event_count} {v.event_count === 1 ? 'event' : 'events'}</span>
-                        <ChevronRight size={15} />
-                      </div>
-                    </button>
-                    <div className="venue-mobile-card-body">
-                      {renderVenueMetaLine(v)}
-                      <div className="venue-mobile-actions">
-                        <button
-                          type="button"
-                          className="admin-secondary-button"
-                          onClick={() => setQuickEditId(isQuickEditing ? null : v.id)}
-                        >
-                          <SlidersHorizontal size={13} /> {isQuickEditing ? 'Close' : 'Quick fill'}
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-secondary-button"
-                          onClick={() => setModalState({ open: true, venue: v, initialValues: null, linkAfterCreate: null })}
-                        >
-                          <Pencil size={13} /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-secondary-button"
-                          onClick={() => handleDelete(v)}
-                        >
-                          <Trash2 size={13} /> Delete
-                        </button>
-                      </div>
-                      {isQuickEditing && (
-                        <VenueQuickFillForm
-                          venue={v}
-                          onCancel={() => setQuickEditId(null)}
-                          onSaved={async () => {
-                            setQuickEditId(null)
-                            setAllVenues([])
-                            await loadData()
-                          }}
-                        />
-                      )}
-                    </div>
-                  </article>
-                )
-              })}
-            </div>
+            <nav className="ev-pagination venue-desktop-only" aria-label="Venue pages">
+              <button
+                type="button"
+                className="admin-secondary-button ev-btn-compact"
+                disabled={currentPage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft size={14} /> Previous
+              </button>
+              <span className="ev-pagination-label">Page {currentPage} of {totalPages}</span>
+              <button
+                type="button"
+                className="admin-secondary-button ev-btn-compact"
+                disabled={currentPage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next <ChevronRight size={14} />
+              </button>
+            </nav>
 
-            <div className="venue-pagination">
-              <span>
-                Showing {startIndex + 1}–{Math.min(startIndex + venues.length, totalVenues)} of {totalVenues} {totalVenues === 1 ? 'venue' : 'venues'}
-              </span>
+            <div className="venue-pagination venue-mobile-only">
               <div className="venue-pagination-controls">
                 <button
                   type="button"
@@ -768,79 +1049,274 @@ export function AdminVenuesPage() {
                   disabled={currentPage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
-                  Previous
+                  <ChevronLeft size={14} /> Previous
                 </button>
-                <span className="venue-pagination-page">
-                  Page {currentPage} of {totalPages}
-                </span>
+                <span className="venue-pagination-page">{currentPage} of {totalPages}</span>
                 <button
                   type="button"
                   className="admin-secondary-button"
                   disabled={currentPage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 >
-                  Next
+                  Next <ChevronRight size={14} />
                 </button>
               </div>
-              <label className="venue-page-size-label">
-                Rows per page
-                <select
-                  className="venue-page-size-select"
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(Number(e.target.value))
-                    setPage(1)
-                  }}
-                >
-                  <option value={10}>10</option>
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                </select>
-              </label>
             </div>
           </>
         )
       ) : unmatched.length === 0 ? (
-        <p className="admin-muted">All non-generic event venues are matched.</p>
+        <p className="admin-muted">All venues are matched.</p>
       ) : (
-        <div className="venue-unmatched-list">
-          {unmatched.map((group) => (
-            <article key={group.venue_name} className="venue-unmatched-card">
-              <div className="venue-unmatched-info">
-                <div className="venue-unmatched-head">
-                  <strong>{group.venue_name}</strong>
-                  <span className="venue-count-pill">{group.count} event{group.count === 1 ? '' : 's'}</span>
+        <>
+          <div className="ev-table vn-unmatched-table venue-desktop-only">
+            <div className="vn-unmatched-head" aria-hidden="true">
+              <span>Venue &amp; Events</span>
+              <span>Suggestion</span>
+              <span className="vn-col-events">Events</span>
+              <span className="ev-col-actions">Action</span>
+            </div>
+            {unmatched.map((group) => {
+              const isMenuOpen = unmatchedMenuId === group.venue_name
+              const primaryLabel = group.action_label || (group.suggestion?.name ? `Link to ${group.suggestion.name}` : 'Check manually')
+              return (
+                <div key={group.venue_name} className="vn-unmatched-row">
+                  <div className="ev-row-copy">
+                    <strong className="ev-row-title">{group.venue_name}</strong>
+                    <span className="ev-row-sub">
+                      {group.grouped_variants?.length > 1
+                        ? `Grouped: ${group.grouped_variants.join(' / ')}`
+                        : group.event_names.slice(0, 2).join(', ') + (group.event_names.length > 2 ? ` (+${group.event_names.length - 2} more)` : '')}
+                    </span>
+                  </div>
+                  <div className="vn-cell-meta">
+                    {group.suggestion ? `${group.suggestion.name} (${Math.round(group.suggestion.confidence * 100)}%)` : '—'}
+                  </div>
+                  <div className="vn-cell-events vn-tabular">{group.count}</div>
+                  <div className="vn-unmatched-row-actions">
+                    <button
+                      type="button"
+                      className="admin-primary-button ev-btn-compact"
+                      onClick={() => handleUnmatchedPrimaryAction(group)}
+                    >
+                      {primaryLabel}
+                    </button>
+                    <div className="ev-row-menu-wrap">
+                      <button
+                        type="button"
+                        className="ev-row-more-btn"
+                        aria-label={`More actions for ${group.venue_name}`}
+                        aria-expanded={isMenuOpen}
+                        aria-haspopup="menu"
+                        onClick={() => setUnmatchedMenuId(isMenuOpen ? null : group.venue_name)}
+                      >
+                        <MoreHorizontal size={17} />
+                      </button>
+                      {isMenuOpen && (
+                        <div className="ev-row-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setUnmatchedMenuId(null)
+                              handleMarkTba(group)
+                            }}
+                          >
+                            Mark TBA
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setUnmatchedMenuId(null)
+                              setMatchGroup(group)
+                            }}
+                          >
+                            Choose another venue
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                {group.address && <p className="venue-unmatched-addr">{group.address}</p>}
-                <p className="venue-unmatched-events">
-                  Events: {group.event_names.slice(0, 4).join(', ')}
-                  {group.event_names.length > 4 ? ` (+${group.event_names.length - 4} more)` : ''}
-                </p>
-                {group.suggestion && (
-                  <p className="venue-unmatched-suggestion">
-                    Suggested: <strong>{group.suggestion.name}</strong> ({Math.round(group.suggestion.confidence * 100)}% match)
-                  </p>
-                )}
-              </div>
+              )
+            })}
+          </div>
 
-              <div className="venue-unmatched-actions">
+          <div className="venue-unmatched-mobile-list venue-mobile-only">
+            {unmatched.map((group) => {
+              const firstEvent = group.event_names?.[0] || ''
+              const extraCount = Math.max(0, (group.event_names?.length || 0) - 1)
+              const isMenuOpen = unmatchedMenuId === group.venue_name
+              const primaryLabel = group.action_label || (group.suggestion?.name ? `Link to ${group.suggestion.name}` : 'Check manually')
+              return (
+                <article key={group.venue_name} className="venue-unmatched-mobile-row">
+                  <div className="venue-unmatched-mobile-top">
+                    <strong className="venue-unmatched-mobile-name">{group.venue_name}</strong>
+                    <span className="venue-unmatched-mobile-count">
+                      {group.count} {group.count === 1 ? 'event' : 'events'}
+                    </span>
+                  </div>
+                  {group.grouped_variants?.length > 1 && (
+                    <p className="venue-unmatched-grouped">
+                      Grouped: {group.grouped_variants.join(' / ')}
+                    </p>
+                  )}
+                  {firstEvent && (
+                    <p className="venue-unmatched-mobile-event">
+                      {firstEvent}{extraCount > 0 ? ` +${extraCount} more` : ''}
+                    </p>
+                  )}
+                  {group.suggestion && (
+                    <p className="venue-unmatched-mobile-suggestion">
+                      Suggested: {group.suggestion.name} · {Math.round(group.suggestion.confidence * 100)}%
+                    </p>
+                  )}
+                  <div className="venue-unmatched-mobile-actions venue-unmatched-mobile-actions--single">
+                    <button
+                      type="button"
+                      className="admin-primary-button"
+                      onClick={() => handleUnmatchedPrimaryAction(group)}
+                    >
+                      {primaryLabel}
+                    </button>
+                    <div className="venue-mobile-menu-wrap">
+                      <button
+                        type="button"
+                        className="venue-mobile-more-btn venue-unmatched-more-btn"
+                        aria-label={`More actions for ${group.venue_name}`}
+                        aria-expanded={isMenuOpen}
+                        onClick={() => setUnmatchedMenuId(isMenuOpen ? null : group.venue_name)}
+                      >
+                        <MoreHorizontal size={18} />
+                      </button>
+                      {isMenuOpen && (
+                        <div className="venue-mobile-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setUnmatchedMenuId(null)
+                              handleMarkTba(group)
+                            }}
+                          >
+                            Mark TBA
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setUnmatchedMenuId(null)
+                              setMatchGroup(group)
+                            }}
+                          >
+                            Choose another venue
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        </>
+      )}
+
+      {filtersOpen && (
+        <div
+          className="venue-mobile-sheet-overlay"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setFiltersOpen(false)
+          }}
+        >
+          <section className="venue-mobile-sheet" role="dialog" aria-modal="true" aria-labelledby="venue-sheet-title">
+            <div className="venue-mobile-sheet-head">
+              <h2 id="venue-sheet-title">Filter &amp; sort</h2>
+              <button type="button" onClick={() => setFiltersOpen(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="venue-mobile-sheet-body">
+              <label className="admin-field">
+                Sort by
+                <select
+                  value={draftSort}
+                  onChange={(e) => setDraftSort(e.target.value)}
+                >
+                  <option value="name_asc">Name: A to Z</option>
+                  <option value="name_desc">Name: Z to A</option>
+                  <option value="capacity_desc">Capacity: High to low</option>
+                  <option value="capacity_asc">Capacity: Low to high</option>
+                  <option value="events_desc">Most events</option>
+                  <option value="events_asc">Least events</option>
+                  <option value="created_desc">Recently added</option>
+                  <option value="created_asc">Oldest added</option>
+                </select>
+              </label>
+              <label className="admin-field">
+                Capacity
+                <select
+                  value={draftCapacityPreset}
+                  onChange={(e) => setDraftCapacityPreset(e.target.value)}
+                >
+                  {CAPACITY_RANGE_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'any'} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="admin-field">
+                Venue type
+                <select
+                  value={draftVenueType}
+                  onChange={(e) => setDraftVenueType(e.target.value)}
+                >
+                  <option value="">All venue types</option>
+                  {VENUE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="admin-field">
+                Cost type
+                <select
+                  value={draftCostType}
+                  onChange={(e) => setDraftCostType(e.target.value)}
+                >
+                  <option value="">All cost types</option>
+                  {COST_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
+              {(facets.incomplete_count > 0 || draftIncompleteOnly) && (
                 <button
                   type="button"
-                  className="admin-primary-button"
-                  onClick={() => setMatchGroup(group)}
+                  aria-pressed={draftIncompleteOnly}
+                  className={`venue-amenity-pill${draftIncompleteOnly ? ' is-selected' : ''}`}
+                  onClick={() => setDraftIncompleteOnly((prev) => !prev)}
                 >
-                  <Link2 size={14} /> Match Venue
+                  Needs details ({facets.incomplete_count ?? 0})
                 </button>
-                <button
-                  type="button"
-                  className="admin-secondary-button"
-                  onClick={() => handleMarkTba(group)}
-                >
-                  Mark as TBA
-                </button>
-              </div>
-            </article>
-          ))}
+              )}
+            </div>
+            <div className="venue-mobile-sheet-footer">
+              <button
+                type="button"
+                className="admin-secondary-button"
+                onClick={resetFilterSheet}
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                className="admin-primary-button"
+                onClick={applyFilterSheet}
+              >
+                Apply
+              </button>
+            </div>
+          </section>
         </div>
       )}
 
