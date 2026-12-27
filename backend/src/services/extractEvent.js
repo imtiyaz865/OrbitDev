@@ -231,6 +231,74 @@ function extractRegistrationUrlFromDom($, finalUrl) {
   return matched
 }
 
+export function extractJsonLdDatesFromHtml(html) {
+  if (!html || typeof html !== 'string') return { hasJsonLd: false, start: null, end: null, rawStart: null, rawEnd: null }
+  const $ = load(html)
+  const jsonLd = findEventJsonLd($)
+  if (!jsonLd) return { hasJsonLd: false, start: null, end: null, rawStart: null, rawEnd: null }
+  const rawStart = text(jsonLd.startDate)
+  const rawEnd = text(jsonLd.endDate)
+  const start = rawStart ? parseEventDate(rawStart, eventTimezone) : null
+  const end = rawEnd ? parseEventDate(rawEnd, eventTimezone) : null
+  return {
+    hasJsonLd: Boolean(rawStart || rawEnd),
+    rawStart,
+    rawEnd,
+    start: start?.date ? start : null,
+    end: end?.date ? end : null,
+  }
+}
+
+function findNextDataEventDates(obj, depth = 0) {
+  if (depth > 8 || !obj || typeof obj !== 'object') return null
+  if (typeof obj.start_at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(obj.start_at)) {
+    const endAt = typeof obj.end_at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(obj.end_at)
+      ? obj.end_at
+      : null
+    return { rawStart: obj.start_at, rawEnd: endAt }
+  }
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const found = findNextDataEventDates(item, depth + 1)
+      if (found) return found
+    }
+    return null
+  }
+  const keys = Object.keys(obj)
+  keys.sort((a, b) => {
+    const score = (k) => (k === 'event' ? 0 : k === 'data' ? 1 : k === 'initialData' ? 2 : k === 'pageProps' ? 3 : 4)
+    return score(a) - score(b)
+  })
+  for (const key of keys) {
+    const found = findNextDataEventDates(obj[key], depth + 1)
+    if (found) return found
+  }
+  return null
+}
+
+export function extractNextDataDatesFromHtml(html) {
+  if (!html || typeof html !== 'string') return { hasNextData: false, start: null, end: null, rawStart: null, rawEnd: null }
+  const $ = load(html)
+  const scriptText = $('script#__NEXT_DATA__').text()
+  if (!scriptText) return { hasNextData: false, start: null, end: null, rawStart: null, rawEnd: null }
+  try {
+    const parsed = JSON.parse(scriptText)
+    const found = findNextDataEventDates(parsed)
+    if (!found) return { hasNextData: false, start: null, end: null, rawStart: null, rawEnd: null }
+    const start = parseEventDate(found.rawStart, eventTimezone)
+    const end = found.rawEnd ? parseEventDate(found.rawEnd, eventTimezone) : null
+    return {
+      hasNextData: Boolean(start?.date || end?.date),
+      rawStart: found.rawStart,
+      rawEnd: found.rawEnd,
+      start: start?.date ? start : null,
+      end: end?.date ? end : null,
+    }
+  } catch {
+    return { hasNextData: false, start: null, end: null, rawStart: null, rawEnd: null }
+  }
+}
+
 export function parseEventHtml(html, sourceUrl, finalUrl = sourceUrl) {
   const $ = load(html)
   const jsonLd = findEventJsonLd($)

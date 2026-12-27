@@ -36,8 +36,122 @@ const NOISE_WORDS = new Set([
   'floor',
 ])
 
+export const SCORING_GENERIC_WORDS = new Set([
+  ...GENERIC_VENUE_TOKENS,
+  'park',
+  'institute',
+  'technology',
+  'technologies',
+  'school',
+  'college',
+  'university',
+  'software',
+  'solutions',
+  'consulting',
+  'services',
+  'systems',
+  'private',
+  'limited',
+  'pvt',
+  'ltd',
+  'llp',
+  'inc',
+  'corp',
+  'corporation',
+  'india',
+  'office',
+  'offices',
+  'corporate',
+  'center',
+  'centre',
+  'space',
+  'spaces',
+  'coworking',
+  'business',
+  'academy',
+  'hotel',
+  'campus',
+  'auditorium',
+  'hall',
+  'room',
+  'venue',
+  'conference',
+  'sez',
+  'hitec',
+  'hitech',
+  'hitex',
+  'the',
+  'of',
+  'at',
+  'in',
+  'on',
+  'and',
+  'for',
+  'by',
+  'to',
+  'a',
+  'an',
+  'road',
+  'street',
+  'avenue',
+  'near',
+  'opposite',
+  'madhpur',
+  'raidurg',
+  'raidurgam',
+  'kavuri',
+  'banjara',
+  'jubilee',
+  'hills',
+  'kokapet',
+  'tellapur',
+  'gandipet',
+  'serilingampally',
+  'somajiguda',
+  'panjagutta',
+  'himayatnagar',
+  'abids',
+  'miyapur',
+  'uppal',
+  'shamshabad',
+])
+
+const KNOWN_INSTITUTE_ACRONYMS = new Set(['iit', 'iiit', 'nit', 'bits', 'iim', 'iisc', 'isb'])
+
 const FLOOR_PATTERN = /\b(?:\d+(?:st|nd|rd|th)?\s+floor|floor\s+\d+)\b/gi
 const UNIT_NO_PATTERN = /\b(?:building|block|tower)\s+[a-z0-9]+\b/gi
+const BRANCH_UNIT_PATTERN = /\b(?:building|bldg|block|blk|tower|twr|phase|wing|annex|campus)\s*[-:]?\s*([a-z0-9]+)\b/gi
+const VERSION_QUALIFIER_PATTERN = /\b(\d+(?:\.\d+)+)\b/g
+const HYD_LOCALITIES = [
+  'kavuri hills',
+  'banjara hills',
+  'jubilee hills',
+  'financial district',
+  'hitech city',
+  'hi tech city',
+  'gachibowli',
+  'madhapur',
+  'kondapur',
+  'begumpet',
+  'ameerpet',
+  'kukatpally',
+  'nanakramguda',
+  'manikonda',
+  'shamshabad',
+  'uppal',
+  'miyapur',
+  'raidurgam',
+  'raidurg',
+  'secunderabad',
+  'somajiguda',
+  'panjagutta',
+  'abids',
+  'himayatnagar',
+  'gandipet',
+  'kokapet',
+  'tellapur',
+  'serilingampally',
+]
 
 function stripDiacritics(value) {
   return String(value || '')
@@ -109,7 +223,138 @@ function significantTokens(str) {
   return norm.split(/\s+/).filter((tok) => tok.length > 1 && !GENERIC_VENUE_TOKENS.has(tok))
 }
 
-function tokenOverlapScore(tokensA, tokensB) {
+export function normalizeAddress(str) {
+  if (typeof str !== 'string') return ''
+  return stripDiacritics(str)
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) => ABBREVIATIONS.get(tok) || tok)
+    .filter((tok) => !['india', 'telangana', 'tg', 'ts'].includes(tok))
+    .join(' ')
+}
+
+export function extractLocalities(str) {
+  if (typeof str !== 'string' || !str.trim()) return []
+  const cleaned = ` ${stripDiacritics(str).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `
+  const found = []
+  for (const loc of HYD_LOCALITIES) {
+    if (cleaned.includes(` ${loc} `)) {
+      const canonical = loc === 'hi tech city' ? 'hitech city' : (loc === 'raidurg' ? 'raidurgam' : loc)
+      if (!found.includes(canonical)) found.push(canonical)
+    }
+  }
+  return found
+}
+
+export function extractBranchOrBuilding(str) {
+  if (typeof str !== 'string' || !str.trim()) return { units: [], versions: [], localities: [] }
+  const cleaned = stripDiacritics(str)
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9.]+/g, ' ')
+    .trim()
+
+  const units = []
+  let match
+  const unitRe = new RegExp(BRANCH_UNIT_PATTERN.source, 'gi')
+  while ((match = unitRe.exec(cleaned)) !== null) {
+    const rawKind = match[0].split(/[\s:-]+/)[0]
+    const kind = ABBREVIATIONS.get(rawKind) || rawKind
+    const val = match[1]
+    if (val) units.push(`${kind}:${val}`)
+  }
+
+  const versions = []
+  const verRe = new RegExp(VERSION_QUALIFIER_PATTERN.source, 'g')
+  while ((match = verRe.exec(cleaned)) !== null) {
+    versions.push(match[1])
+  }
+
+  const localities = extractLocalities(str)
+  return {
+    units: [...new Set(units)],
+    versions: [...new Set(versions)],
+    localities,
+  }
+}
+
+export function levenshteinDistance(a, b) {
+  const s = String(a || '')
+  const t = String(b || '')
+  if (s === t) return 0
+  if (!s.length) return t.length
+  if (!t.length) return s.length
+
+  const prev = new Array(t.length + 1)
+  const curr = new Array(t.length + 1)
+  for (let j = 0; j <= t.length; j += 1) prev[j] = j
+
+  for (let i = 1; i <= s.length; i += 1) {
+    curr[0] = i
+    for (let j = 1; j <= t.length; j += 1) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1
+      curr[j] = Math.min(
+        prev[j] + 1,
+        curr[j - 1] + 1,
+        prev[j - 1] + cost,
+      )
+    }
+    for (let j = 0; j <= t.length; j += 1) prev[j] = curr[j]
+  }
+  return prev[t.length]
+}
+
+export function similarityScore(a, b) {
+  const normA = normalizeVenue(a)
+  const normB = normalizeVenue(b)
+  if (!normA || !normB) return 0
+  if (normA === normB) return 1
+  const compactA = normA.replace(/\s+/g, '')
+  const compactB = normB.replace(/\s+/g, '')
+  if (compactA === compactB) return 0.99
+  const maxLen = Math.max(compactA.length, compactB.length)
+  if (maxLen === 0) return 0
+  const dist = levenshteinDistance(compactA, compactB)
+  return Number(Math.max(0, 1 - dist / maxLen).toFixed(3))
+}
+
+export function distinctiveTokens(str) {
+  const norm = normalizeVenue(str)
+  if (!norm) return []
+  const tokens = norm.split(/\s+/).filter(Boolean)
+  const filtered = tokens.filter((tok) => tok.length > 1 && !SCORING_GENERIC_WORDS.has(tok) && !/^\d+$/.test(tok))
+  return [...new Set(filtered)]
+}
+
+export function extractAcronyms(str) {
+  const norm = normalizeVenue(str)
+  if (!norm) return []
+  return [...new Set(norm.split(/\s+/).filter((tok) => KNOWN_INSTITUTE_ACRONYMS.has(tok)))]
+}
+
+export function hasAcronymConflict(nameA, nameB) {
+  const acrA = extractAcronyms(nameA)
+  const acrB = extractAcronyms(nameB)
+  if (acrA.length === 0 && acrB.length === 0) return false
+  if (acrA.length > 0 && acrB.length > 0) {
+    return !acrA.some((a) => acrB.includes(a))
+  }
+  return false
+}
+
+export function hasSharedDistinctiveToken(nameA, nameB) {
+  const distA = distinctiveTokens(nameA)
+  const distB = distinctiveTokens(nameB)
+  if (distA.length === 0 || distB.length === 0) return false
+  const setB = new Set(distB)
+  return distA.some((tok) => setB.has(tok))
+}
+
+export function tokenOverlapScore(tokensA, tokensB) {
   if (tokensA.length === 0 || tokensB.length === 0) return { jaccard: 0, containment: 0 }
   const setA = new Set(tokensA)
   const setB = new Set(tokensB)
@@ -123,7 +368,7 @@ function tokenOverlapScore(tokensA, tokensB) {
   return { jaccard, containment }
 }
 
-function addressMatches(addrA, addrB) {
+export function addressMatches(addrA, addrB) {
   const normA = normalizeVenue(addrA)
   const normB = normalizeVenue(addrB)
   if (!normA || !normB) return false
@@ -156,6 +401,16 @@ function scoreCandidate(rawName, rawAddress, venue) {
     }
   }
 
+  const inputDistinct = distinctiveTokens(rawName)
+  const candidateNames = [venue?.name || '', ...aliases].filter(Boolean)
+  const hasDistinctiveMatch = candidateNames.some((cand) => (
+    hasSharedDistinctiveToken(rawName, cand) && !hasAcronymConflict(rawName, cand)
+  ))
+
+  if (!hasDistinctiveMatch && inputDistinct.length > 0) {
+    return null
+  }
+
   const inputNameTokens = nameTokens(rawName)
   const venueNameTokens = nameTokens(venue?.name || '')
   const nameTokensToCheck = [
@@ -172,19 +427,19 @@ function scoreCandidate(rawName, rawAddress, venue) {
   }
 
   if (rawAddress && venue?.address && addressMatches(rawAddress, venue.address)) {
-    if (bestNameContainment >= 0.5 || bestNameJaccard >= 0.5) {
+    if (hasDistinctiveMatch && (bestNameContainment >= 0.5 || bestNameJaccard >= 0.5)) {
       const confidence = Math.min(0.96, 0.87 + bestNameJaccard * 0.08)
       return { venue, confidence: Number(confidence.toFixed(3)), reason: 'address_and_name' }
     }
   }
 
   const nameScore = Math.max(bestNameJaccard, bestNameContainment * 0.92)
-  if (bestNameJaccard >= 0.8 || (bestNameContainment >= 0.85 && inputNameTokens.length >= 2 && nameTokensToCheck[0]?.length >= 2)) {
+  if (hasDistinctiveMatch && (bestNameJaccard >= 0.8 || (bestNameContainment >= 0.85 && inputNameTokens.length >= 2 && nameTokensToCheck[0]?.length >= 2))) {
     const confidence = Math.min(0.92, 0.8 + bestNameJaccard * 0.12)
     return { venue, confidence: Number(confidence.toFixed(3)), reason: 'name_similarity' }
   }
 
-  if (nameScore >= 0.35) {
+  if (hasDistinctiveMatch && nameScore >= 0.35) {
     return { venue, confidence: Number(Math.min(0.79, nameScore * 0.78).toFixed(3)), reason: 'partial_name' }
   }
 

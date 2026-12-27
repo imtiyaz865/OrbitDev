@@ -5,6 +5,7 @@ import {
   VENUE_TYPE_VALUES,
 } from '../config/venueOptions.js'
 import { isGenericVenue, matchVenue, normalizeVenue } from './venueMatching.js'
+import { analyzeVenues, groupNearIdenticalNewGroups } from './venueAssistant.js'
 
 export const BASE_VENUE_COLUMNS = 'id,name,address,city,maps_url,aliases,created_at,updated_at'
 export const EXTENDED_VENUE_COLUMNS = 'id,name,address,city,maps_url,aliases,capacity,venue_type,cost_type,created_at,updated_at'
@@ -475,10 +476,10 @@ export async function listVenuesWithStats(supabase, options = {}) {
 
 export async function getUnmatchedVenueGroups(supabase) {
   const [{ data: venues, error: vErr }, { data: events, error: eErr }] = await Promise.all([
-    supabase.from('venues').select('id,name,address,city,aliases'),
+    supabase.from('venues').select('id,name,address,city,aliases,area'),
     supabase
       .from('events')
-      .select('id,name,venue_name,address,start_date')
+      .select('id,name,venue_name,address,city,venue_id,community_id,organizer_name,attendance_mode,start_date')
       .is('deleted_at', null)
       .is('venue_id', null)
       .order('start_date', { ascending: false, nullsFirst: false })
@@ -487,50 +488,48 @@ export async function getUnmatchedVenueGroups(supabase) {
   if (vErr) throw vErr
   if (eErr) throw eErr
 
-  const groups = new Map()
-  for (const ev of events || []) {
-    const rawName = String(ev.venue_name || '').trim()
-    if (isGenericVenue(rawName)) continue
-    const key = rawName.toLowerCase().replace(/\s+/g, ' ')
-    let group = groups.get(key)
-    if (!group) {
-      group = {
-        venue_name: rawName,
-        address: String(ev.address || '').trim(),
-        count: 0,
-        event_ids: [],
-        event_names: [],
-        raw_variants: new Set(),
-      }
-      groups.set(key, group)
-    }
-    group.count += 1
-    group.event_ids.push(ev.id)
-    group.raw_variants.add(rawName)
-    if (group.event_names.length < 10) group.event_names.push(ev.name)
-    const addr = String(ev.address || '').trim()
-    if (addr.length > group.address.length) group.address = addr
-  }
+  const analysis = analyzeVenues({
+    events: events || [],
+    venues: venues || [],
+  })
 
-  return [...groups.values()]
+  const actionable = analysis.unlinked.filter((g) => (
+    g.classification !== 'generic_online_tba' && g.classification !== 'missing_venue_name'
+  ))
+
+  const grouped = groupNearIdenticalNewGroups(actionable)
+
+  return grouped
     .map((g) => {
-      const match = matchVenue(g.venue_name, g.address, venues || [])
-      const top = match.venue
-        ? { venue: match.venue, confidence: match.confidence, reason: match.reason }
-        : (match.suggestions[0] || null)
+      let actionType = 'check'
+      let actionLabel = 'Check manually'
+      if ((g.classification === 'exact_match' || g.classification === 'possible_match') && g.candidate) {
+        actionType = 'link'
+        actionLabel = `Link to ${g.candidate.name}`
+      } else if (g.classification === 'new_venue') {
+        actionType = 'create'
+        actionLabel = 'Create new venue'
+      }
+
       return {
         venue_name: g.venue_name,
-        raw_variants: [...g.raw_variants],
+        raw_variants: g.raw_variants,
+        grouped_variants: g.grouped_variants || [],
         address: g.address || null,
-        count: g.count,
+        count: g.event_count,
         event_ids: g.event_ids,
         event_names: g.event_names,
-        suggestion: top ? {
-          id: top.venue.id,
-          name: top.venue.name,
-          address: top.venue.address,
-          confidence: top.confidence,
-          reason: top.reason,
+        classification: g.classification,
+        score: g.score,
+        evidence: g.evidence,
+        action_type: actionType,
+        action_label: actionLabel,
+        suggestion: g.candidate ? {
+          id: g.candidate.id,
+          name: g.candidate.name,
+          address: g.candidate.address,
+          confidence: g.score,
+          reason: g.evidence[0] || g.classification,
         } : null,
       }
     })

@@ -1,6 +1,6 @@
 import { TZ } from '../config/timezone.js'
 import { indiaToday } from './adminListing.js'
-import { isEmptyOrPlaceholder, scrapeEventWithFirecrawl } from './firecrawlService.js'
+import { isEmptyOrPlaceholder, reconcileFirecrawlDatesWithJsonLd, scrapeEventWithFirecrawl } from './firecrawlService.js'
 import { withGlobalJobLock } from './jobLock.js'
 import { invalidatePublicCache } from './publicCache.js'
 import { normalizeRegistrationStatus } from './registrationStatus.js'
@@ -374,7 +374,16 @@ export function applyRefreshGuardrails(event, scrapeResult, { now = new Date(), 
   const skippedLessSpecific = []
   let flaggedVenueReview = false
   const reviewNotes = []
-  const scrapedFields = scrapeResult?.fields || {}
+  const rawScrapedFields = scrapeResult?.fields || {}
+  const dateReconciled = reconcileFirecrawlDatesWithJsonLd(rawScrapedFields, {
+    jsonLdDates: scrapeResult?.jsonLdDates ?? null,
+    pageHtml: scrapeResult?.pageHtml ?? null,
+  })
+  const scrapedFields = dateReconciled.fields
+  if (dateReconciled.needsReview && rawScrapedFields.start_date && rawScrapedFields.start_date !== event.start_date) {
+    flaggedVenueReview = true
+    reviewNotes.push(dateReconciled.reviewReason)
+  }
 
   // 1. Whitelisted fields ONLY: registration_status, venue_name, address.
   for (const field of REFRESHABLE_FIELDS) {

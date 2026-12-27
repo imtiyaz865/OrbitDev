@@ -1,10 +1,10 @@
 import { executeWithBreaker } from './circuitBreaker.js'
 import { TZ } from '../config/timezone.js'
-import { parseEventDate, platformFromUrl, publicUrl, validLocalDateTime } from './extractEvent.js'
+import { extractJsonLdDatesFromHtml, extractNextDataDatesFromHtml, parseEventDate, platformFromUrl, publicUrl, validLocalDateTime } from './extractEvent.js'
 import { predictEventType } from './eventType.js'
 import { normalizeRegistrationStatus } from './registrationStatus.js'
 import { selectBestBannerUrl } from './bannerSelection.js'
-import { validatePublicUrl } from './safeFetch.js'
+import { safeFetchPage, validatePublicUrl } from './safeFetch.js'
 import { HttpError } from '../utils/httpError.js'
 
 const DEFAULT_FIRECRAWL_URL = 'https://api.firecrawl.dev/v2/scrape'
@@ -630,8 +630,52 @@ export async function scrapeEventWithFirecrawl(
   }
 }
 
-export function buildImportResultFromFirecrawl(scrapeResult, sourceUrl, { now = new Date() } = {}) {
-  const fields = { ...scrapeResult.fields }
+export function reconcileFirecrawlDatesWithJsonLd(fields = {}, { jsonLdDates = null, pageHtml = null } = {}) {
+  const jsonLd = pageHtml ? extractJsonLdDatesFromHtml(pageHtml) : (jsonLdDates || null)
+  const resolved = jsonLd?.start?.date
+    ? { source: 'json_ld', data: jsonLd }
+    : (pageHtml
+        ? (() => {
+            const nextData = extractNextDataDatesFromHtml(pageHtml)
+            return nextData?.start?.date ? { source: 'next_data', data: nextData } : null
+          })()
+        : null)
+  const nextFields = { ...fields }
+
+  if (resolved) {
+    const { data, source } = resolved
+    nextFields.start_date = data.start.date
+    if (data.start.time) nextFields.start_time = data.start.time
+    if (data.start.startAt) nextFields.start_at = data.start.startAt
+    if (data.end?.date) {
+      nextFields.end_date = data.end.date
+      if (data.end.time) nextFields.end_time = data.end.time
+      if (data.end.startAt) nextFields.end_at = data.end.startAt
+    }
+    return {
+      fields: nextFields,
+      dateSource: source,
+      needsReview: false,
+      overrodeFirecrawl: Boolean(fields.start_date && fields.start_date !== data.start.date),
+      reviewReason: null,
+    }
+  }
+
+  return {
+    fields: nextFields,
+    dateSource: 'firecrawl_no_json_ld',
+    needsReview: true,
+    overrodeFirecrawl: false,
+    reviewReason: 'No JSON-LD startDate found on page; verify event year before publishing.',
+  }
+}
+
+export function buildImportResultFromFirecrawl(scrapeResult, sourceUrl, { now = new Date(), jsonLdDates = null, pageHtml = null } = {}) {
+  const reconciled = reconcileFirecrawlDatesWithJsonLd(scrapeResult.fields || {}, {
+    jsonLdDates: jsonLdDates ?? scrapeResult?.jsonLdDates ?? null,
+    pageHtml,
+  })
+  const fields = { ...reconciled.fields }
   const provenance = {}
   const warnings = []
 
@@ -639,6 +683,24 @@ export function buildImportResultFromFirecrawl(scrapeResult, sourceUrl, { now = 
     if (!isEmptyOrPlaceholder(value)) {
       provenance[key] = 'extracted'
     }
+  }
+
+  if (reconciled.dateSource === 'json_ld' || reconciled.dateSource === 'next_data') {
+    provenance.start_date = { method: reconciled.dateSource, source_url: scrapeResult.finalUrl || sourceUrl }
+    if (reconciled.overrodeFirecrawl) {
+      warnings.push({
+        field: 'start_date',
+        message: reconciled.dateSource === 'json_ld'
+          ? 'Used the event page JSON-LD startDate instead of the extracted date.'
+          : 'Used the event page __NEXT_DATA__ start_at instead of the extracted date.',
+      })
+    }
+  } else {
+    fields.needs_review = true
+    warnings.push({
+      field: 'start_date',
+      message: reconciled.reviewReason,
+    })
   }
 
   const prediction = predictEventType(fields, { pageText: fields.description || '' })
@@ -746,7 +808,16 @@ export async function extractEventWithFallback(
   try {
     const result = await firecrawlScrape(validatedUrl, { supabase, timeoutMs, skipDns })
     if (result && !result.notFound && !result.isEmpty) {
-      return buildImportResultFromFirecrawl(result, validatedUrl)
+      let jsonLdDates = result.jsonLdDates || null
+      if (!jsonLdDates) {
+        try {
+          const page = await safeFetchPage(result.finalUrl || validatedUrl, { timeoutMs, skipDns })
+          if (page?.html) jsonLdDates = extractJsonLdDatesFromHtml(page.html)
+        } catch {
+          jsonLdDates = null
+        }
+      }
+      return buildImportResultFromFirecrawl(result, validatedUrl, { jsonLdDates })
     }
     firecrawlFailure = result?.notFound ? 'Source page returned HTTP 404.' : 'Firecrawl returned empty fields.'
   } catch (error) {
