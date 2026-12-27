@@ -76,6 +76,7 @@ import {
   BASE_LIST_COLUMNS,
   LIST_COLUMNS,
   RECOVERY_PERIOD_MS,
+  computeNeedsAttentionCounts,
   indiaDayFilter,
   indiaToday,
   listParams,
@@ -380,27 +381,35 @@ adminRouter.post('/events/check-duplicates', async (request, response) => {
 adminRouter.get('/dashboard', async (_request, response) => {
   try {
     const supabase = getSupabase()
-    const today = new Date().toISOString().slice(0, 10)
-    const [total, published, drafts, needsVerification, upcoming] = await Promise.all([
+    const today = indiaToday()
+    const [total, published, drafts, needsVerification, upcoming, attentionEvents, unmatchedVenues] = await Promise.all([
       supabase.from('events').select('id', { count: 'exact', head: true }).is('deleted_at', null),
       supabase.from('events').select('id', { count: 'exact', head: true }).eq('status', 'published').is('deleted_at', null),
       supabase.from('events').select('id', { count: 'exact', head: true }).eq('status', 'draft').is('deleted_at', null),
       supabase.from('events').select('id', { count: 'exact', head: true }).neq('verification_status', 'verified').is('deleted_at', null),
       supabase.from('events').select('start_date').eq('status', 'published').is('deleted_at', null).gte('start_date', today),
+      supabase.from('events').select('status,start_date,attendance_mode,venue_id,venue_name,needs_review,refresh_fail_count,deleted_at').is('deleted_at', null),
+      getUnmatchedVenueGroups(supabase).catch(() => []),
     ])
-    for (const result of [total, published, drafts, needsVerification, upcoming]) {
+    for (const result of [total, published, drafts, needsVerification, upcoming, attentionEvents]) {
       if (result.error) throw result.error
     }
     const upcomingWeekend = (upcoming.data || []).filter((event) => {
       const day = new Date(`${event.start_date}T12:00:00Z`).getUTCDay()
       return day === 0 || day === 6
     }).length
+    const needsAttention = computeNeedsAttentionCounts(
+      attentionEvents.data || [],
+      Array.isArray(unmatchedVenues) ? unmatchedVenues.length : 0,
+      today,
+    )
     return response.json({ data: {
       total: total.count || 0,
       published: published.count || 0,
       drafts: drafts.count || 0,
       needs_verification: needsVerification.count || 0,
       upcoming_weekend: upcomingWeekend,
+      needs_attention: needsAttention,
     } })
   } catch (error) {
     return sendError(response, error)
@@ -411,7 +420,7 @@ adminRouter.get('/events', async (request, response) => {
   try {
     const params = listParams(request.query)
     if (params.error) return response.status(400).json({ error: { message: params.error } })
-    const { page, pageSize, status, search, sort, direction, date, when, needsReview } = params
+    const { page, pageSize, status, search, sort, direction, date, when, needsReview, missingVenue, refreshFailing } = params
     const from = (page - 1) * pageSize
     const to = from + pageSize - 1
     const supabase = getSupabase()
@@ -422,6 +431,15 @@ adminRouter.get('/events', async (request, response) => {
       let query = supabase.from('events').select(columns, options).is('deleted_at', null)
       if (status) query = query.eq('status', status)
       if (typeof needsReview === 'boolean') query = query.eq('needs_review', needsReview)
+      if (missingVenue === true) {
+        query = query
+          .or('attendance_mode.is.null,attendance_mode.neq.online')
+          .is('venue_id', null)
+          .or('venue_name.is.null,venue_name.eq.')
+      }
+      if (refreshFailing === true) {
+        query = query.gte('refresh_fail_count', 3)
+      }
       if (search) query = query.ilike('name', `%${search}%`)
       if (date) query = query.or(indiaDayFilter(date))
       if (whenRange?.fromDate) query = query.gte('start_date', whenRange.fromDate)

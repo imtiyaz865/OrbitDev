@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  computeNeedsAttentionCounts,
   indiaDayFilter,
   indiaToday,
   listParams,
@@ -80,4 +81,37 @@ test('date filter accepts real calendar dates and builds an Asia/Kolkata day ran
     indiaDayFilter('2026-11-14'),
     'and(start_at.gte.2026-11-13T18:30:00.000Z,start_at.lt.2026-11-14T18:30:00.000Z),and(start_at.is.null,start_date.eq.2026-11-14)',
   )
+})
+
+test('listParams validates missing_venue and refresh_failing flags', () => {
+  assert.equal(listParams({ missing_venue: 'true' }).missingVenue, true)
+  assert.equal(listParams({ refresh_failing: 'true' }).refreshFailing, true)
+  assert.ok(listParams({ missing_venue: 'yes' }).error)
+  assert.ok(listParams({ refresh_failing: '1' }).error)
+})
+
+test('computeNeedsAttentionCounts computes every attention metric accurately in Asia/Kolkata', () => {
+  const today = '2026-12-28'
+  const events = [
+    // Upcoming published offline without venue -> counted
+    { status: 'published', start_date: '2026-12-29', attendance_mode: 'offline', venue_id: null, venue_name: '', needs_review: false, refresh_fail_count: 0, deleted_at: null },
+    // Upcoming published online without venue -> excluded
+    { status: 'published', start_date: '2026-12-30', attendance_mode: 'online', venue_id: null, venue_name: '', needs_review: false, refresh_fail_count: 0, deleted_at: null },
+    // Upcoming published with venue_name -> excluded from missing venue
+    { status: 'published', start_date: '2026-12-31', attendance_mode: 'offline', venue_id: null, venue_name: 'T-Hub', needs_review: true, refresh_fail_count: 3, deleted_at: null },
+    // Upcoming draft -> counted in upcoming_drafts
+    { status: 'draft', start_date: '2026-12-28', attendance_mode: 'offline', venue_id: null, venue_name: '', needs_review: true, refresh_fail_count: 2, deleted_at: null },
+    // Past draft & past refresh failing -> excluded from upcoming counts, still counted in needs_review
+    { status: 'draft', start_date: '2026-12-27', attendance_mode: 'offline', venue_id: null, venue_name: '', needs_review: true, refresh_fail_count: 5, deleted_at: null },
+    // Deleted event -> ignored completely
+    { status: 'published', start_date: '2026-12-29', attendance_mode: 'offline', venue_id: null, venue_name: '', needs_review: true, refresh_fail_count: 9, deleted_at: '2026-12-27T10:00:00Z' },
+  ]
+  const counts = computeNeedsAttentionCounts(events, 7, today)
+  assert.deepEqual(counts, {
+    upcoming_no_venue: 1,
+    needs_review: 3,
+    upcoming_drafts: 1,
+    refresh_failing: 1,
+    unmatched_venues: 7,
+  })
 })

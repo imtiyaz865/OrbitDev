@@ -94,6 +94,14 @@ export function listParams(query = {}) {
   if (needsReviewParam && !['true', 'false'].includes(needsReviewParam)) {
     return { error: 'needs_review must be true or false.' }
   }
+  const missingVenueParam = value('missing_venue').toLowerCase()
+  if (missingVenueParam && !['true', 'false'].includes(missingVenueParam)) {
+    return { error: 'missing_venue must be true or false.' }
+  }
+  const refreshFailingParam = value('refresh_failing').toLowerCase()
+  if (refreshFailingParam && !['true', 'false'].includes(refreshFailingParam)) {
+    return { error: 'refresh_failing must be true or false.' }
+  }
   const result = {
     date,
     when,
@@ -105,6 +113,8 @@ export function listParams(query = {}) {
     direction,
   }
   if (needsReviewParam) result.needsReview = needsReviewParam === 'true'
+  if (missingVenueParam) result.missingVenue = missingVenueParam === 'true'
+  if (refreshFailingParam) result.refreshFailing = refreshFailingParam === 'true'
   return result
 }
 
@@ -194,6 +204,43 @@ export function indiaDayFilter(date) {
 /** Today's date (YYYY-MM-DD) in Hyderabad (Asia/Kolkata), matching how event dates are stored. */
 export function indiaToday(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+}
+
+/**
+ * Computes the "Needs attention" counts for Admin Overview.
+ * `today` must be a YYYY-MM-DD calendar date in Asia/Kolkata (indiaToday()).
+ */
+export function computeNeedsAttentionCounts(events = [], unmatchedVenuesCount = 0, today = indiaToday()) {
+  let upcomingNoVenue = 0
+  let needsReview = 0
+  let upcomingDrafts = 0
+  let refreshFailing = 0
+
+  for (const event of events) {
+    if (!event || event.deleted_at) continue
+    const isUpcoming = Boolean(event.start_date && event.start_date >= today)
+
+    if (event.needs_review) needsReview += 1
+    if (isUpcoming && event.status === 'draft') upcomingDrafts += 1
+    if (isUpcoming && (event.refresh_fail_count ?? 0) >= 3) refreshFailing += 1
+    if (
+      isUpcoming
+      && event.status === 'published'
+      && event.attendance_mode !== 'online'
+      && !event.venue_id
+      && !(typeof event.venue_name === 'string' && event.venue_name.trim())
+    ) {
+      upcomingNoVenue += 1
+    }
+  }
+
+  return {
+    upcoming_no_venue: upcomingNoVenue,
+    needs_review: needsReview,
+    upcoming_drafts: upcomingDrafts,
+    refresh_failing: refreshFailing,
+    unmatched_venues: Math.max(0, Number(unmatchedVenuesCount) || 0),
+  }
 }
 
 /**
