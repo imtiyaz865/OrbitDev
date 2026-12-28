@@ -1,5 +1,7 @@
+import { resolveApiBaseUrl } from '../config/csp.js'
+
 const ENV = import.meta.env || {}
-const API_BASE_URL = (ENV.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+const API_BASE_URL = resolveApiBaseUrl(ENV.VITE_API_BASE_URL)
 const SUPABASE_URL = (ENV.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 const PUBLIC_DATA_URL = (
   ENV.VITE_PUBLIC_DATA_URL

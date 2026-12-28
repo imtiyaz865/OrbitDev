@@ -1,6 +1,7 @@
+import { resolveApiBaseUrl } from '../config/csp.js'
 import { getSupabaseClient } from './supabase.js'
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 
 function notifySessionExpired() {
   if (typeof window !== 'undefined') {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowUpRight, Building2, CalendarRange, KeyRound, LayoutDashboard, LogOut, MapPin, Moon, Settings, Sun, Ticket, Users, X } from 'lucide-react'
+import { resolveApiBaseUrl } from '../../config/csp.js'
 import { getSupabaseClient } from '../../services/supabase.js'
 import { useTheme } from '../../hooks/ThemeContext.jsx'
 import { ToastContainer } from 'react-toastify'
@@ -78,7 +79,7 @@ export function AdminLayout() {
 
   async function signOut() {
     try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+      const apiBase = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
       if (session?.access_token) {
         await fetch(`${apiBase}/auth/logout`, {
           method: 'POST',

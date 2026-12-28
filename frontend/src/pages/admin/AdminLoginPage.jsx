@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { resolveApiBaseUrl } from "../../config/csp.js";
 import { getSupabaseClient } from "../../services/supabase.js";
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 import "../../styles/admin.css";
 import { useSeo } from '../../seo/useSeo.js';
 import { gsap, runWithMotion, useGSAP } from '../../utils/gsap.js';
